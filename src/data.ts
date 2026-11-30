@@ -112,6 +112,13 @@ export const ENEMIES: Record<string, EnemyDef> = {
 /** etiqueta corta para que el DM distinga unidades del mismo tipo: guard1 → G1, drone1 → D1, brann → BRANN */
 export function enemyTag(id: string) { const m = id.match(/^([a-z_]+?)(\d+)$/i); return m ? m[1][0].toUpperCase() + m[2] : id.toUpperCase().slice(0, 5); }
 
+/** aspectos de recluso (sprites en public/sprites/<id>.json). Cuando lleguen las referencias de cada jugador, sus sprites se agregan aquí */
+export const LOOKS: { id: string; label: string }[] = [
+  { id: 'inmate', label: 'STANDARD' },
+  { id: 'inmate-m-light', label: 'M · LIGHT' }, { id: 'inmate-m-medium', label: 'M · MEDIUM' },
+  { id: 'inmate-f-medium', label: 'F · MEDIUM' }, { id: 'inmate-f-dark', label: 'F · DARK' },
+];
+
 /** puños: sin arma */
 export const FISTS: WeaponDef = { dmg: '1d4', ap: 3, range: 1, mag: 0, skill: 'MELEE' };
 

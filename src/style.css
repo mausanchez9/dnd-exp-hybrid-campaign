@@ -230,3 +230,11 @@ body { display: flex; align-items: center; justify-content: center; }
 
 #bridge .stations { margin-top: auto; }
 #bridge .st { min-height: 70px; }
+
+/* una capa 100% opaca encima del lienzo hacía que Chrome dejara de dibujar todo el lienzo (barra incluida): casi opaca basta */
+#bridge, #jumpfx { opacity: .995; }
+
+#panels .looks { display: flex; gap: 3px; margin: 4px 0; }
+#panels .look { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 1px; background: #071215; border: 1px solid #1f6b76; cursor: pointer; }
+#panels .look i { width: 40px; height: 44px; background-size: 120px auto; background-position: -40px -246px; background-repeat: no-repeat; image-rendering: pixelated; }
+#panels .look small { font: 7px 'Silkscreen'; color: #4f7680; } #panels .look.on { border-color: #ffdb73; } #panels .look.on small { color: #ffdb73; }

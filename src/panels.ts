@@ -1,7 +1,7 @@
 // Paneles de hardware (DOM): menú/DM, habilidades, ficha, mapa, apuntar, dados, avisos, tooltip.
 import type { Game } from './game';
 import type { Hex } from './hex';
-import { SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, bon, enemyTag, parseSheet, type Zone } from './data';
+import { SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, LOOKS, bon, enemyTag, parseSheet, type Zone } from './data';
 import { emptyWorld } from './net';
 import { sfx, sound } from './sfx';
 
@@ -91,12 +91,14 @@ export function charPanel(g: Game) {
   const s = g.sheet, b = g.save.body;
   const at = ATTRS.map((a) => `<div class="at"><b>${s.attrs[a]}</b><small>${ATTR_ES[a].toUpperCase().slice(0, 6)}</small><i>+${bon(s.attrs[a])}</i></div>`).join('');
   const sk = SKILLS.filter(([en]) => s.skills[en]).map(([en]) => `${en} ${s.skills[en]}`).join(' · ') || 'NO TRAINED SKILLS';
-  const el = panel(`INMATE FILE // ${esc(s.name)}`, 360, 220, `
+  const el = panel(`INMATE FILE // ${esc(s.name)}`, 380, 250, `
     <div class="sub">${esc([s.id, s.origin, s.background, s.station].filter(Boolean).join(' · ') || 'NO FILE IMPORTED')}</div>
     <div class="attrs">${at}</div>
     <p>HEALTH ${b.hp}/${b.maxhp} · DEFENSE ${s.def} · INITIATIVE ${s.ini >= 0 ? '+' : ''}${s.ini} · CARRY ${s.carry} KG · MENTAL ${s.mental}</p>
     <p class="dim">${esc(sk)}</p><p class="dim">${esc(s.traits.join(' · '))}</p>
+    <div class="looks">${LOOKS.map((l) => `<button class="look${(g.save.look || 'inmate') === l.id ? ' on' : ''}" data-look="${l.id}" title="${l.label}"><i style="background-image:url(${import.meta.env.BASE_URL}sprites/${l.id}_idle.png)"></i><small>${l.label}</small></button>`).join('')}</div>
     <details><summary>IMPORT INMATE FILE</summary><textarea class="imp" rows="4" placeholder="Paste the text from the Inmate Registry (Copiar)"></textarea><button class="key doimp">IMPORT</button><span class="msg"></span></details>`);
+  el.querySelectorAll('[data-look]').forEach((b) => b.addEventListener('click', async () => { await g.setLook((b as HTMLElement).dataset.look!); charPanel(g); }));
   el.querySelector('.doimp')!.addEventListener('click', () => {
     const t = (el.querySelector('.imp') as HTMLTextAreaElement).value; const sh = parseSheet(t, g.sheet.name);
     if (!sh) { (el.querySelector('.msg') as HTMLElement).textContent = 'NOT AN INMATE FILE'; return; }

@@ -45,6 +45,7 @@ export class Actor {
   hex: Hex; dir = 0; anim = 'walk'; animT = 0; moving = false; visible = true; dead = false;
   private path: Hex[] = []; private t0 = 0; private from?: Hex; onStep?: (h: Hex) => void; onArrive?: () => void;
   stepMs = 330;
+  kind = '';
   constructor(public id: string, public sp: { def: SpriteDef; frames: Record<string, Texture[][]> }, hex: Hex, name: string, cls: string, public flying = false) {
     this.hex = hex;
     this.spr = new Sprite(sp.frames.walk[0][0]); this.spr.anchor.set(sp.def.ax / sp.def.fw, sp.def.ay / sp.def.fh);

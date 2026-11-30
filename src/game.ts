@@ -3,7 +3,7 @@ import { Application, Container, Graphics, Rectangle } from 'pixi.js';
 import { Board, loadMap, loadSprite, Actor, type MapData } from './board';
 import { type Hex, key, hexDist, facing } from './hex';
 import type { Net, PlayerState, World, EnemyState, CombatState, LogEntry, DmgEvent, DmCmd } from './net';
-import { ITEMS, LOOT, ENEMIES, FISTS, ZONES, enemyTag, mkItem, rollDice, bon, type Sheet, type ItemInst, type Zone } from './data';
+import { ITEMS, LOOT, ENEMIES, FISTS, ZONES, LOOKS, enemyTag, mkItem, rollDice, bon, type Sheet, type ItemInst, type Zone } from './data';
 import { type Inv, createInvUI, type InvUI, activeWeapon, attackBonus, hitChance, armorDR, findItem, removeItem, carryMax, weight, autoPlace, packSize } from './inventory';
 import { Hud } from './hudui';
 import * as UI from './panels';
@@ -13,7 +13,7 @@ import { sfx } from './sfx';
 
 const W = 640, SCENE_H = 310;
 type SpriteSet = Awaited<ReturnType<typeof loadSprite>>;
-interface Save { sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }; map: string; q?: number; r?: number; aboard?: boolean }
+interface Save { look?: string; sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }; map: string; q?: number; r?: number; aboard?: boolean }
 
 export class Game {
   app!: Application; board?: Board; hud = new Hud(); inv!: InvUI; trading!: Trading; ship!: Ship;
@@ -50,7 +50,8 @@ export class Game {
       useItem: (it) => this.useItem(it), inCombat: () => !!this.combat(), spendAP: (n) => this.spendAP(n), canSpend: (n) => this.canSpend(n), enemyDef: () => 12,
     });
     this.me = { uid: this.net.uid, name: this.sheet.name, dm: this.dm, map: this.save.map, q: 0, r: 0, dir: 2, moving: false, t: Date.now(),
-      ...this.save.body, def: this.sheet.def, ini: this.sheet.ini, ap: 5 + bon(this.sheet.attrs.AGI), weapon: '', atk: 0, aboard: !!this.save.aboard };
+      ...this.save.body, def: this.sheet.def, ini: this.sheet.ini, ap: 5 + bon(this.sheet.attrs.AGI), weapon: '', atk: 0, aboard: !!this.save.aboard, look: this.save.look || 'inmate' };
+    if (this.save.look && this.save.look !== 'inmate') await this.loadLook(this.save.look);
     this.net.onLog((l) => this.onLog(l));
     this.net.onWorld((w) => this.onWorld(w));
     this.net.onPlayers((p) => this.onPlayers(p));
@@ -83,7 +84,7 @@ export class Game {
     }
     this.save.map = id; this.save.q = h.q; this.save.r = h.r;
     Object.assign(this.me, { map: id, q: h.q, r: h.r, moving: false });
-    const mine = this.addActor(this.myId(), 'inmate', h, `${this.sheet.name}`, 'me');
+    const mine = this.addActor(this.myId(), this.lookOf(this.save.look), h, `${this.sheet.name}`, 'me');
     mine.onStep = (hx) => this.onMyStep(hx);
     mine.onArrive = () => this.onMyArrive();
     mine.setDead(this.save.body.dead, true);
@@ -95,9 +96,27 @@ export class Game {
   }
   addActor(id: string, kind: string, h: Hex, name: string, cls: string) {
     const b = this.board!; let a = b.actors.get(id);
-    if (a) return a;
-    a = new Actor(id, this.sprites[kind], h, name, cls, kind === 'drone'); b.actors.set(id, a); b.layer.addChild(a.view); return a;
+    if (a && a.kind === kind) return a;
+    if (a) { h = a.hex; this.removeActor(id); }   // cambió de aspecto: se vuelve a crear en el mismo lugar
+    a = new Actor(id, this.sprites[kind], h, name, cls, kind === 'drone'); a.kind = kind; b.actors.set(id, a); b.layer.addChild(a.view); return a;
   }
+  /** sprite del aspecto si ya cargó; si no, el estándar */
+  lookOf(look?: string) { return look && this.sprites[look] ? look : 'inmate'; }
+  private loadingLooks = new Set<string>();
+  async loadLook(look: string) {
+    if (this.sprites[look] || this.loadingLooks.has(look) || !LOOKS.some((l) => l.id === look)) return;
+    this.loadingLooks.add(look);
+    try { this.sprites[look] = await loadSprite(look); } catch { return; } finally { this.loadingLooks.delete(look); }
+    this.syncPlayers(); if (this.save.look === look) this.remakeMe();
+  }
+  /** vuelve a crear mi personaje con el aspecto elegido, en el mismo lugar */
+  private remakeMe() {
+    const me = this.board?.actors.get(this.myId()); const k = this.lookOf(this.save.look); if (!me || me.kind === k) return;
+    const m = this.addActor(this.myId(), k, me.hex, this.sheet.name, 'me'); m.onStep = (hx) => this.onMyStep(hx); m.onArrive = () => this.onMyArrive();
+    m.setDead(this.save.body.dead, true); if (this.dm) { m.view.alpha = 0.35; m.label.textContent = 'DM'; }
+  }
+  /** el jugador elige su aspecto (hasta que lleguen los personajes definitivos) */
+  async setLook(look: string) { this.save.look = look; this.me.look = look; this.persist(); await this.loadLook(look); this.remakeMe(); }
   removeActor(id: string) { const a = this.board?.actors.get(id); if (a) { a.destroy(); this.board!.actors.delete(id); } }
   ensureEnemies(data: MapData) {
     for (const e of data.enemies) if (!this.world.enemies[e.id] && !this.world.spawned?.[e.id]) {
@@ -134,7 +153,8 @@ export class Game {
       if (uid === this.net.uid) continue; const id = 'p:' + uid;
       if (st.map !== b.data.id || st.dm || st.aboard) { this.removeActor(id); continue; }
       const h = b.map.get(st.q, st.r); if (!h) continue;
-      const a = this.addActor(id, 'inmate', h, st.name + (st.dm ? ' [DM]' : ''), st.dm ? 'dm' : '');
+      if (st.look && !this.sprites[st.look]) void this.loadLook(st.look);
+      const a = this.addActor(id, this.lookOf(st.look), h, st.name + (st.dm ? ' [DM]' : ''), st.dm ? 'dm' : '');
       if (a.hex !== h && !a.moving) { const p = b.map.path(a.hex, h); if (p.length > 1 && p.length < 12) a.walk(p); else { a.hex = h; a.place(h.x, h.y); } }
       if (!a.moving) a.dir = st.dir;
       a.setDead(!!st.dead, a.animT === 0);

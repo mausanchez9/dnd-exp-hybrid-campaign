@@ -9,6 +9,7 @@ export interface PlayerState extends Body {
   q: number; r: number; dir: number; moving: boolean; t: number;
   def: number; ini: number; ap: number; weapon: string; atk: number; sheet?: Sheet; dr?: Record<string, number>;
   /** a bordo del puente de la MLR-7 */ aboard?: boolean;
+  /** aspecto (sprite) del recluso */ look?: string;
 }
 export interface LogEntry { text: string; t: number; secret?: boolean; local?: boolean; dice?: { d: number; mod: number; vs?: number; who: string; crit?: string } }
 export interface EnemyState extends Body { id: string; kind: string; map: string; q: number; r: number; dir: number; ammo: number; loot?: ItemInst[]; anim?: string; animT?: number }
