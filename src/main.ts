@@ -40,7 +40,16 @@ function login(net: Net): Promise<{ name: string; dm: boolean; sheet: Sheet }> {
 }
 
 (async () => {
-  const net = await createNet();
+  let net: Net;
+  try { net = await createNet(); }
+  catch (e) {
+    // sin esto la pantalla quedaba en blanco si Firebase no responde o falta el acceso anónimo
+    console.error(e);
+    document.getElementById('login')!.classList.remove('hidden');
+    (document.getElementById('f-go') as HTMLButtonElement).disabled = true;
+    document.getElementById('f-msg')!.textContent = 'NO LINK TO THE SERVER. CHECK YOUR CONNECTION OR ASK THE DM.';
+    return;
+  }
   const me = await login(net);
   const g = new Game(net, me.dm, me.name, me.sheet);
   (window as any).nox = g;

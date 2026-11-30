@@ -2,7 +2,7 @@
 import asyncio, json, sys
 from playwright.async_api import async_playwright
 import os
-URL=os.environ.get('NOX_URL','http://localhost:4173/')
+URL=os.environ.get('NOX_URL','http://localhost:4173/?local')
 SHOTS=os.environ.get('NOX_SHOTS','/tmp/shots'); os.makedirs(SHOTS, exist_ok=True)
 async def login(ctx, name, dm=False, errs=None):
     pg=await ctx.new_page()
