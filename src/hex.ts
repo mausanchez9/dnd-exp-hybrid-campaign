@@ -1,5 +1,5 @@
 // Rejilla hexagonal (coordenadas axiales q,r) + búsqueda de ruta A*.
-export interface Hex { q: number; r: number; x: number; y: number; wx: number; wy: number; b: boolean; poly: [number, number][] }
+export interface Hex { q: number; r: number; x: number; y: number; wx: number; wy: number; b: boolean; poly: [number, number][]; door?: string | null }
 export const key = (q: number, r: number) => `${q},${r}`;
 const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 

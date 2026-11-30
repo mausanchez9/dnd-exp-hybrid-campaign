@@ -1,0 +1,1 @@
+{"fw": 120, "fh": 110, "ax": 60.0, "ay": 77.5, "anims": {"idle": {"img": "drone_idle.png", "frames": 1, "fps": 1, "loop": true}, "death": {"img": "drone_death.png", "frames": 6, "fps": 8, "loop": false}, "walk": {"img": "drone_idle.png", "frames": 1, "fps": 1, "loop": true}}}

@@ -1,0 +1,149 @@
+// Paneles de hardware (DOM): menú/DM, habilidades, ficha, mapa, apuntar, dados, avisos, tooltip.
+import type { Game } from './game';
+import type { Hex } from './hex';
+import { ITEMS, SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, bon, parseSheet, type Zone } from './data';
+import { emptyWorld } from './net';
+
+export const SKILL_ATTR: Record<string, string> = Object.fromEntries(SKILLS.map((s) => [s[0], s[2]]));
+const layer = () => document.getElementById('panels')!;
+let current: { el: HTMLElement; refresh?: () => void } | null = null;
+export function closeAll() { if (current) { current.el.remove(); current = null; } }
+export function refreshOpen(_g: Game) { current?.refresh?.(); }
+
+function panel(title: string, w: number, h: number, body: string, refresh?: (el: HTMLElement) => void) {
+  closeAll();
+  const el = document.createElement('div'); el.className = 'hw'; el.style.width = w + 'px'; el.style.minHeight = h + 'px';
+  el.style.left = (640 - w) / 2 + 'px'; el.style.top = Math.max(8, (310 - h) / 2) + 'px';
+  el.innerHTML = `<div class="plate">${title}<span class="x">×</span></div><div class="scr">${body}</div>`;
+  el.querySelector('.x')!.addEventListener('click', closeAll);
+  layer().appendChild(el); current = { el, refresh: refresh ? () => refresh(el) : undefined }; refresh?.(el); return el;
+}
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+export function message(_g: Game, title: string, text: string) {
+  panel(title, 300, 120, `<p class="pre">${esc(text)}</p><div class="row"><button class="key ok">OK</button></div>`).querySelector('.ok')!.addEventListener('click', closeAll);
+}
+export function confirm(_g: Game, title: string, text: string, yes: () => void) {
+  const el = panel(title, 280, 110, `<p class="pre">${esc(text)}</p><div class="row"><button class="key y">YES</button><button class="key n">NO</button></div>`);
+  el.querySelector('.y')!.addEventListener('click', () => { closeAll(); yes(); }); el.querySelector('.n')!.addEventListener('click', closeAll);
+}
+
+// ------------------------------------------------------------------ apuntar (disparo apuntado al estilo Fallout)
+export function aim(_g: Game, t: { target: string; def: number; cover: number; cost: number; chance: (mod: number) => number }, fire: (z: Zone | null) => void) {
+  const pc = (m: number) => Math.round(t.chance(m) * 100);
+  const rows = ZONES.map((z) => `<button class="zonebtn" data-z="${z.id}"><span>${z.name}</span><b>${pc(z.mod)}%</b></button>`).join('');
+  const el = panel(`TARGET // ${esc(t.target)}`, 320, 170, `
+    <div class="aim"><div class="aimdoll"><img src="${import.meta.env.BASE_URL}ui/doll_holo.png">${rows}</div>
+    <div class="aimside"><p>DEF ${t.def}${t.cover ? ` +${t.cover} COVER` : ''}</p><button class="key big fire">FIRE ${pc(0)}%<br><small>${t.cost} AP · RANDOM ZONE</small></button>
+    <p class="dim">Aimed shot: +1 AP.<br>Head ×1.5 damage.<br>Legs slow, arms disarm.</p></div></div>`);
+  el.querySelector('.fire')!.addEventListener('click', () => { closeAll(); fire(null); });
+  el.querySelectorAll('.zonebtn').forEach((b) => b.addEventListener('click', () => { closeAll(); fire((b as HTMLElement).dataset.z as Zone); }));
+}
+
+// ------------------------------------------------------------------ dados
+let diceT: number | undefined;
+export function dice(d: { d: number; mod: number; vs?: number; who: string; crit?: string }) {
+  let el = document.getElementById('dice'); if (!el) { el = document.createElement('div'); el.id = 'dice'; document.getElementById('stage')!.appendChild(el); }
+  el.className = 'show'; clearTimeout(diceT); let n = 0;
+  const roll = () => { n++; const v = n < 10 ? 1 + Math.floor(Math.random() * 20) : d.d;
+    el!.innerHTML = `<div class="d20 ${n >= 10 ? d.crit || '' : ''}"><span>${v}</span></div><div class="dl">${esc(d.who)}<br>${n >= 10 ? `${d.d} ${d.mod >= 0 ? '+' : ''}${d.mod} = ${d.d + d.mod}${d.vs !== undefined ? ` vs ${d.vs}` : ''}` : 'ROLLING...'}</div>`;
+    if (n < 10) diceT = window.setTimeout(roll, 45 + n * 8); else diceT = window.setTimeout(() => (el!.className = ''), 2200); };
+  roll();
+}
+
+// ------------------------------------------------------------------ tooltip
+export function tooltip(g: Game, h: Hex | undefined, x: number, y: number) {
+  const el = document.getElementById('tip')!; const b = g.board; if (!h || !b) { el.style.display = 'none'; return; }
+  let txt = '', sub = '';
+  const actor = [...b.actors.values()].find((a) => a.hex === h && (b.isVisible(h) || g.dm));
+  if (actor && actor.id.startsWith('e:')) { const e = g.world.enemies[actor.id.slice(2)]; const d = ENEMIES[e.kind];
+    txt = d.name; sub = e.dead ? 'DEAD · LOOT' : `${hpWord(e.hp, e.maxhp)} · ATTACK`; }
+  else if (actor && actor.id.startsWith('p:') && actor.id !== g.myId()) { const p = g.players[actor.id.slice(2)]; txt = p?.name || ''; sub = p ? hpWord(p.hp, p.maxhp) : ''; }
+  else if (h.door) { const d = b.data.doors[h.door]; txt = d.label || 'DOOR'; sub = b.doorOpen[h.door] ? 'OPEN · SHIFT+CLICK CLOSES' : d.locked && !g.unlocked(h.door) ? 'LOCKED' : 'CLOSED · OPEN'; }
+  else { const ci = b.rectAt(h.wx, h.wy, b.data.containers.map((c) => c.rect), 0.7); if (ci >= 0) { txt = b.data.containers[ci].label; sub = 'OPEN · LOOK'; }
+    const ex = b.data.exits.find((e) => Math.hypot(h.wx - e.at[0], h.wy - e.at[1]) < 0.9); if (ex) { txt = '→ ' + ex.label; sub = b.doorOpen[ex.door] ? 'EXIT' : 'DOOR CLOSED'; }
+    if (b.data.board && b.rectAt(h.wx, h.wy, [b.data.board.rect], 0.4) >= 0) { txt = b.data.board.label; sub = 'BOARD'; } }
+  if (!txt) { el.style.display = 'none'; return; }
+  el.style.display = 'block'; el.style.left = Math.min(x + 10, 560) + 'px'; el.style.top = Math.max(0, y - 22) + 'px';
+  el.innerHTML = `<b>${esc(txt)}</b><br>${esc(sub)}`;
+}
+const hpWord = (hp: number, max: number) => hp <= 0 ? 'DOWN' : hp >= max ? 'UNHURT' : hp > max * 0.6 ? 'WOUNDED' : hp > max * 0.3 ? 'BADLY HURT' : 'NEAR DEATH';
+
+// ------------------------------------------------------------------ habilidades
+export function skills(g: Game) {
+  const s = g.sheet;
+  const rows = SKILLS.map(([en, , a]) => { const m = bon(s.attrs[a as keyof typeof s.attrs]) + (s.skills[en] || 0);
+    return `<button class="skill" data-k="${en}"><span>${en}</span><small>${a}</small><b>+${m}</b></button>`; }).join('');
+  const el = panel('SKILLS // ROLL d20', 300, 200, `<div class="skills">${rows}</div>
+    <div class="row"><label>DC <input class="dc" size="3" placeholder="—"></label>${g.dm ? '<label><input type="checkbox" class="sec"> SECRET</label>' : ''}</div>`);
+  el.querySelectorAll('.skill').forEach((b) => b.addEventListener('click', () => {
+    const dc = (el.querySelector('.dc') as HTMLInputElement).value; const sec = !!(el.querySelector('.sec') as HTMLInputElement)?.checked;
+    g.skillRoll((b as HTMLElement).dataset.k!, dc ? +dc : null, `rolls ${(b as HTMLElement).dataset.k}`, sec);
+  }));
+}
+
+// ------------------------------------------------------------------ ficha
+export function charPanel(g: Game) {
+  const s = g.sheet, b = g.save.body;
+  const at = ATTRS.map((a) => `<div class="at"><b>${s.attrs[a]}</b><small>${ATTR_ES[a].toUpperCase().slice(0, 6)}</small><i>+${bon(s.attrs[a])}</i></div>`).join('');
+  const sk = SKILLS.filter(([en]) => s.skills[en]).map(([en]) => `${en} ${s.skills[en]}`).join(' · ') || 'NO TRAINED SKILLS';
+  const el = panel(`INMATE FILE // ${esc(s.name)}`, 360, 220, `
+    <div class="sub">${esc([s.id, s.origin, s.background, s.station].filter(Boolean).join(' · ') || 'NO FILE IMPORTED')}</div>
+    <div class="attrs">${at}</div>
+    <p>HEALTH ${b.hp}/${b.maxhp} · DEFENSE ${s.def} · INITIATIVE ${s.ini >= 0 ? '+' : ''}${s.ini} · CARRY ${s.carry} KG · MENTAL ${s.mental}</p>
+    <p class="dim">${esc(sk)}</p><p class="dim">${esc(s.traits.join(' · '))}</p>
+    <details><summary>IMPORT INMATE FILE</summary><textarea class="imp" rows="4" placeholder="Paste the text from the Inmate Registry (Copiar)"></textarea><button class="key doimp">IMPORT</button><span class="msg"></span></details>`);
+  el.querySelector('.doimp')!.addEventListener('click', () => {
+    const t = (el.querySelector('.imp') as HTMLTextAreaElement).value; const sh = parseSheet(t, g.sheet.name);
+    if (!sh) { (el.querySelector('.msg') as HTMLElement).textContent = 'NOT AN INMATE FILE'; return; }
+    g.save.sheet = sh; g.save.body.maxhp = sh.hp; g.save.body.hp = Math.min(g.save.body.hp, sh.hp) || sh.hp; g.persist(); g.updateHud(); charPanel(g);
+  });
+}
+
+// ------------------------------------------------------------------ mapa
+export function mapPanel(g: Game) {
+  const names: Record<string, string> = { blockc: 'CELL BLOCK C', guard: 'GUARD ROOM', hangar: 'HANGAR BAY' };
+  panel('FACILITY MAP // TERRA PENAL', 300, 150, '', (el) => {
+    const who = (m: string) => Object.values(g.players).filter((p) => p.map === m).map((p) => esc(p.name) + (p.dm ? '*' : '')).join(', ') || '—';
+    el.querySelector('.scr')!.innerHTML = Object.entries(names).map(([k, v]) => `<div class="maprow${g.board?.data.id === k ? ' here' : ''}"><b>${v}</b><span>${who(k)}</span></div>`).join('')
+      + '<p class="dim">CELL BLOCK C ⇄ GUARD ROOM ⇄ HANGAR BAY<br>Arrows/WASD pan the view · C recenters.</p>';
+  });
+}
+
+// ------------------------------------------------------------------ menú / DM
+export function menu(g: Game) {
+  if (!g.dm) return panel('MENU', 280, 150, `<p class="pre">I  inventory      SPACE  end turn
+R  reload         1-4    quick slots
+C  recenter       WASD   pan the view
+Right-click while dragging: rotate.</p>
+<div class="row"><button class="key fog">EXPLORED MAP: RESET</button></div>`).querySelector('.fog')!.addEventListener('click', () => { localStorage.removeItem('nox-explored-' + g.board!.data.id); location.reload(); });
+  panel('DM CONSOLE', 380, 230, '', (el) => {
+    const c = g.combat();
+    const ents = Object.values(g.world.enemies || {}).filter((e) => e.map === g.board?.data.id)
+      .map((e) => `<div class="ent"><span>${ENEMIES[e.kind].name} <small>${e.id}</small></span><b>${e.dead ? 'DEAD' : e.hp + '/' + e.maxhp}</b><button data-e="${e.id}" data-d="-1">−</button><button data-e="${e.id}" data-d="1">+</button></div>`).join('');
+    const pls = Object.values(g.players).filter((p) => !p.dm).map((p) => `<div class="ent"><span>${esc(p.name)}</span><b>${p.dead ? 'DEAD' : p.hp + '/' + p.maxhp}</b><small>${p.map}</small></div>`).join('');
+    el.querySelector('.scr')!.innerHTML = `
+      <div class="row"><button class="key cb">${c ? 'END COMBAT' : 'START COMBAT'}</button><button class="key ai">${c && (c as any).ai ? 'ENEMY AI: ON' : 'ENEMY AI: OFF'}</button>
+      <button class="key sec">${g.secret ? 'SECRET ROLLS: ON' : 'SECRET ROLLS: OFF'}</button><button class="key fog">${g.fogDM ? 'FOG: PLAYER VIEW' : 'FOG: OFF'}</button></div>
+      ${c ? `<p>ROUND ${c.round} · TURN: <b>${esc(g.entity(c.order[c.turn]).name)}</b> · ${c.ap} AP <button class="key nt">NEXT TURN</button></p>` : ''}
+      <h4>ENEMIES HERE</h4>${ents || '<p class="dim">none</p>'}
+      <h4>INMATES</h4>${pls || '<p class="dim">none online</p>'}
+      <div class="row"><button class="key br">SPAWN BRANN</button><button class="key rs">RESET WORLD</button></div>`;
+    el.querySelector('.cb')!.addEventListener('click', () => (g.combat() ? g.endCombat('> The DM ends the combat.') : g.startCombat('The DM calls it.')));
+    el.querySelector('.ai')!.addEventListener('click', () => { if (g.combat()) g.net.setWorld('combat/ai', !(g.combat() as any).ai); });
+    el.querySelector('.sec')!.addEventListener('click', () => { g.secret = !g.secret; refreshOpen(g); });
+    el.querySelector('.fog')!.addEventListener('click', () => { g.fogDM = !g.fogDM; g.refreshFog(); refreshOpen(g); });
+    el.querySelector('.nt')?.addEventListener('click', () => g.endTurn());
+    el.querySelector('.br')!.addEventListener('click', () => { if (g.board?.data.id === 'blockc') { if (!g.combat()) g.startCombat('Reinforcements!'); setTimeout(() => g.spawnBrann(), 200); } });
+    el.querySelector('.rs')!.addEventListener('click', () => confirm(g, 'RESET WORLD', 'Close all doors, refill containers and respawn every enemy?', () => {
+      const w = emptyWorld(); for (const k of Object.keys(w) as (keyof typeof w)[]) g.net.setWorld(k, (w as any)[k]);
+      g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.log('> The DM resets the facility.');
+      setTimeout(() => g.enterMap(g.board!.data.id), 300);
+    }));
+    el.querySelectorAll('[data-e]').forEach((b) => b.addEventListener('click', () => {
+      const e = { ...g.world.enemies[(b as HTMLElement).dataset.e!] }; e.hp = Math.max(0, Math.min(e.maxhp, e.hp + +(b as HTMLElement).dataset.d!)); e.dead = e.hp <= 0;
+      g.net.setWorld(`enemies/${e.id}`, e);
+    }));
+  });
+}
+void ITEMS;

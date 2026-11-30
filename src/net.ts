@@ -1,21 +1,44 @@
 // Red: Firebase Realtime Database (en línea) o BroadcastChannel (modo local para probar).
+// Dos tipos de datos: posiciones de jugadores (uno por jugador) y el "mundo" compartido (puertas, contenedores, enemigos, combate).
 import { firebaseConfig, LOCAL_MODE, LOCAL_CAMPAIGN_CODE, LOCAL_DM_PASSWORD } from './config';
+import type { ItemInst, Sheet, Zone } from './data';
 
-export interface PlayerState {
-  uid: string; name: string; dm: boolean;
+export interface Body { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }
+export interface PlayerState extends Body {
+  uid: string; name: string; dm: boolean; map: string;
   q: number; r: number; dir: number; moving: boolean; t: number;
+  def: number; ini: number; ap: number; weapon: string; atk: number; sheet?: Sheet;
 }
-export interface LogEntry { text: string; t: number }
+export interface LogEntry { text: string; t: number; secret?: boolean; dice?: { d: number; mod: number; vs?: number; who: string; crit?: string } }
+export interface EnemyState extends Body { id: string; kind: string; map: string; q: number; r: number; dir: number; ammo: number; loot?: ItemInst[]; anim?: string; animT?: number }
+export interface CombatState { active: boolean; map: string; round: number; order: string[]; turn: number; ap: number; defBonus: Record<string, number>; brann?: boolean }
+export interface World {
+  doors: Record<string, Record<string, { open: boolean }>>;
+  containers: Record<string, { items: ItemInst[] }>;
+  enemies: Record<string, EnemyState>;
+  combat: CombatState | null;
+  fx?: { t: number; from: [number, number]; to: [number, number]; kind: string; map: string };
+}
+export const emptyWorld = (): World => ({ doors: {}, containers: {}, enemies: {}, combat: null });
 
 export interface Net {
-  uid: string;
-  mode: 'local' | 'firebase';
+  uid: string; mode: 'local' | 'firebase';
   join(name: string, code: string, dmPassword?: string): Promise<{ ok: boolean; dm: boolean; error?: string }>;
   onPlayers(cb: (players: Record<string, PlayerState>) => void): void;
   update(state: PlayerState): void;
   onLog(cb: (entries: LogEntry[]) => void): void;
-  log(text: string): void;
+  log(e: string | Omit<LogEntry, 't'>): void;
+  onWorld(cb: (w: World) => void): void;
+  setWorld(path: string, value: unknown): void;   // ej. 'doors/blockc/c05'
+  world(): World;
 }
+
+function setPath(obj: any, path: string, value: unknown) {
+  const ks = path.split('/'); let o = obj;
+  for (let i = 0; i < ks.length - 1; i++) { if (o[ks[i]] == null || typeof o[ks[i]] !== 'object') o[ks[i]] = {}; o = o[ks[i]]; }
+  if (value === null || value === undefined) delete o[ks[ks.length - 1]]; else o[ks[ks.length - 1]] = value;
+}
+const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 // ---------------------------------------------------------------- modo local
 class LocalNet implements Net {
@@ -24,8 +47,10 @@ class LocalNet implements Net {
   private ch = new BroadcastChannel('nox-perpetua');
   private players: Record<string, PlayerState> = {};
   private logs: LogEntry[] = JSON.parse(localStorage.getItem('nox-log') || '[]');
+  private w: World = Object.assign(emptyWorld(), JSON.parse(localStorage.getItem('nox-world') || '{}'));
   private pcb: ((p: Record<string, PlayerState>) => void)[] = [];
   private lcb: ((l: LogEntry[]) => void)[] = [];
+  private wcb: ((w: World) => void)[] = [];
   private me?: PlayerState;
   constructor() {
     sessionStorage.setItem('nox-uid', this.uid);
@@ -35,56 +60,58 @@ class LocalNet implements Net {
       if (m.type === 'leave') { delete this.players[m.uid]; this.emitP(); }
       if (m.type === 'hello' && this.me) this.ch.postMessage({ type: 'state', state: this.me });
       if (m.type === 'log') { this.logs = m.logs; this.emitL(); }
+      if (m.type === 'world') { setPath(this.w, m.path, m.value); this.emitW(); }
     };
-    setInterval(() => {                                   // latido + limpieza de desconectados
+    setInterval(() => {
       if (this.me) { this.me.t = Date.now(); this.ch.postMessage({ type: 'state', state: this.me }); }
-      const now = Date.now(); let ch = false;
-      for (const [k, p] of Object.entries(this.players)) if (k !== this.uid && now - p.t > 6000) { delete this.players[k]; ch = true; }
-      if (ch) this.emitP();
+      const now = Date.now(); let c = false;
+      for (const [k, p] of Object.entries(this.players)) if (k !== this.uid && now - p.t > 6000) { delete this.players[k]; c = true; }
+      if (c) this.emitP();
     }, 2000);
     addEventListener('beforeunload', () => this.ch.postMessage({ type: 'leave', uid: this.uid }));
   }
-  async join(name: string, code: string, pw?: string) {
+  async join(_name: string, code: string, pw?: string) {
     if (code.trim().toUpperCase() !== LOCAL_CAMPAIGN_CODE) return { ok: false, dm: false, error: 'INVALID CAMPAIGN CODE' };
     const dm = pw !== undefined;
     if (dm && pw !== LOCAL_DM_PASSWORD) return { ok: false, dm: false, error: 'DM PASSWORD REJECTED' };
-    this.ch.postMessage({ type: 'hello' });
-    void name; return { ok: true, dm };
+    this.ch.postMessage({ type: 'hello' }); return { ok: true, dm };
   }
   onPlayers(cb: (p: Record<string, PlayerState>) => void) { this.pcb.push(cb); this.emitP(); }
-  update(s: PlayerState) { this.me = s; this.players[s.uid] = s; this.ch.postMessage({ type: 'state', state: s }); this.emitP(); }
+  update(s: PlayerState) { this.me = clone(s); this.players[s.uid] = this.me; this.ch.postMessage({ type: 'state', state: this.me }); this.emitP(); }
   onLog(cb: (l: LogEntry[]) => void) { this.lcb.push(cb); cb(this.logs); }
-  log(text: string) {
-    this.logs = [...this.logs, { text, t: Date.now() }].slice(-40);
+  log(e: string | Omit<LogEntry, 't'>) {
+    const entry: LogEntry = typeof e === 'string' ? { text: e, t: Date.now() } : { ...e, t: Date.now() };
+    this.logs = [...this.logs, entry].slice(-60);
     localStorage.setItem('nox-log', JSON.stringify(this.logs));
     this.ch.postMessage({ type: 'log', logs: this.logs }); this.emitL();
   }
+  onWorld(cb: (w: World) => void) { this.wcb.push(cb); cb(this.w); }
+  setWorld(path: string, value: unknown) {
+    const v = value === undefined ? null : clone(value);
+    setPath(this.w, path, v); localStorage.setItem('nox-world', JSON.stringify(this.w));
+    this.ch.postMessage({ type: 'world', path, value: v }); this.emitW();
+  }
+  world() { return this.w; }
   private emitP() { for (const cb of this.pcb) cb({ ...this.players }); }
   private emitL() { for (const cb of this.lcb) cb(this.logs); }
+  private emitW() { for (const cb of this.wcb) cb(this.w); }
 }
 
 // ---------------------------------------------------------------- Firebase
 class FirebaseNet implements Net {
   mode = 'firebase' as const;
   uid = '';
-  private fb: any;
-  private db: any;
+  private fb: any; private db: any; private w: World = emptyWorld();
   async init() {
-    const [{ initializeApp }, auth, dbm] = await Promise.all([
-      import('firebase/app'), import('firebase/auth'), import('firebase/database'),
-    ]);
+    const [{ initializeApp }, auth, dbm] = await Promise.all([import('firebase/app'), import('firebase/auth'), import('firebase/database')]);
     const app = initializeApp(firebaseConfig);
-    const a = auth.getAuth(app);
-    const cred = await auth.signInAnonymously(a);
-    this.uid = cred.user.uid;
-    this.fb = dbm; this.db = dbm.getDatabase(app);
+    const cred = await auth.signInAnonymously(auth.getAuth(app));
+    this.uid = cred.user.uid; this.fb = dbm; this.db = dbm.getDatabase(app);
   }
   async join(name: string, code: string, pw?: string) {
     const { ref, set, onDisconnect } = this.fb;
-    try {
-      // las reglas validan el código de campaña contra /secrets (que nadie puede leer)
-      await set(ref(this.db, `members/${this.uid}`), { name, code: code.trim().toUpperCase() });
-    } catch { return { ok: false, dm: false, error: 'INVALID CAMPAIGN CODE' }; }
+    try { await set(ref(this.db, `members/${this.uid}`), { name, code: code.trim().toUpperCase() }); }
+    catch { return { ok: false, dm: false, error: 'INVALID CAMPAIGN CODE' }; }
     let dm = false;
     if (pw !== undefined) {
       try { await set(ref(this.db, `dmClaims/${this.uid}`), { pwd: pw }); dm = true; }
@@ -93,16 +120,26 @@ class FirebaseNet implements Net {
     onDisconnect(ref(this.db, `positions/${this.uid}`)).remove();
     return { ok: true, dm };
   }
-  onPlayers(cb: (p: Record<string, PlayerState>) => void) {
-    const { ref, onValue } = this.fb;
-    onValue(ref(this.db, 'positions'), (snap: any) => cb(snap.val() || {}));
-  }
-  update(s: PlayerState) { const { ref, set } = this.fb; set(ref(this.db, `positions/${this.uid}`), s); }
+  onPlayers(cb: (p: Record<string, PlayerState>) => void) { const { ref, onValue } = this.fb; onValue(ref(this.db, 'positions'), (s: any) => cb(s.val() || {})); }
+  update(s: PlayerState) { const { ref, set } = this.fb; set(ref(this.db, `positions/${this.uid}`), clone(s)); }
   onLog(cb: (l: LogEntry[]) => void) {
     const { ref, onValue, query, limitToLast } = this.fb;
-    onValue(query(ref(this.db, 'log'), limitToLast(40)), (snap: any) => cb(Object.values(snap.val() || {}) as LogEntry[]));
+    onValue(query(ref(this.db, 'log'), limitToLast(60)), (s: any) => cb(Object.values(s.val() || {}) as LogEntry[]));
   }
-  log(text: string) { const { ref, push, serverTimestamp } = this.fb; push(ref(this.db, 'log'), { text, t: serverTimestamp(), uid: this.uid }); }
+  log(e: string | Omit<LogEntry, 't'>) {
+    const { ref, push, serverTimestamp } = this.fb;
+    const entry = typeof e === 'string' ? { text: e } : e;
+    push(ref(this.db, 'log'), { ...clone(entry), t: serverTimestamp(), uid: this.uid });
+  }
+  onWorld(cb: (w: World) => void) {
+    const { ref, onValue } = this.fb;
+    onValue(ref(this.db, 'world'), (s: any) => { this.w = Object.assign(emptyWorld(), s.val() || {}); cb(this.w); });
+  }
+  setWorld(path: string, value: unknown) {
+    const { ref, set } = this.fb; setPath(this.w, path, value === undefined ? null : clone(value));
+    set(ref(this.db, `world/${path}`), value === undefined ? null : clone(value));
+  }
+  world() { return this.w; }
 }
 
 export async function createNet(): Promise<Net> {

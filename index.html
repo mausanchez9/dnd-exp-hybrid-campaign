@@ -8,22 +8,26 @@
 <body>
   <div id="stage">
     <div id="game"></div>
+    <div id="labels"></div>
     <div id="log"></div>
     <div id="hotspots"></div>
-    <div id="labels"></div>
-  </div>
-  <div id="login" class="crt-overlay hidden">
-    <div class="panel">
-      <div class="plate">NOX PERPETUA // CAMPAIGN ACCESS</div>
-      <div class="screen">
-        <label>CALLSIGN<input id="f-name" maxlength="16" autocomplete="off" /></label>
-        <label>CAMPAIGN CODE<input id="f-code" maxlength="32" autocomplete="off" /></label>
-        <label class="dm-row"><input type="checkbox" id="f-isdm" /> DM ACCESS</label>
-        <label id="dm-pass" class="hidden">DM PASSWORD<input id="f-pass" type="password" maxlength="64" /></label>
-        <div id="f-msg" class="msg"></div>
+    <div id="tip"></div>
+    <div id="inv" class="hidden"></div>
+    <div id="panels"></div>
+    <div id="login" class="crt-overlay hidden">
+      <div class="panel">
+        <div class="plate">NOX PERPETUA // CAMPAIGN ACCESS</div>
+        <div class="screen">
+          <label>CALLSIGN<input id="f-name" maxlength="16" autocomplete="off" /></label>
+          <label>CAMPAIGN CODE<input id="f-code" maxlength="32" autocomplete="off" /></label>
+          <label>INMATE FILE <small>(optional · paste the text from the Inmate Registry)</small><textarea id="f-sheet" rows="3"></textarea></label>
+          <label class="dm-row"><input type="checkbox" id="f-isdm" /> DM ACCESS</label>
+          <label id="dm-pass" class="hidden">DM PASSWORD<input id="f-pass" type="password" maxlength="64" /></label>
+          <div id="f-msg" class="msg"></div>
+        </div>
+        <button id="f-go" class="key">CONNECT</button>
+        <div class="foot" id="f-mode"></div>
       </div>
-      <button id="f-go" class="key">CONNECT</button>
-      <div class="foot" id="f-mode"></div>
     </div>
   </div>
   <script type="module" src="./src/main.ts"></script>
