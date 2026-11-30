@@ -42,7 +42,7 @@ export function parseSheet(txt: string, fallbackName: string): Sheet | null {
 // ------------------------------------------------------------------ objetos
 export interface WeaponDef { acc?: number; dmg: string; ap: number; range: number; mag: number; ammo?: string; skill: 'FIREARMS' | 'MELEE'; two?: boolean; burst?: number; stun?: number }
 export interface ItemDef {
-  id: string; name: string; w: number; h: number; icon: string; kg: number; type: 'weapon' | 'ammo' | 'med' | 'key' | 'armor' | 'bag' | 'grenade';
+  id: string; name: string; w: number; h: number; icon: string; kg: number; type: 'weapon' | 'ammo' | 'med' | 'key' | 'armor' | 'bag' | 'grenade' | 'tool' | 'misc';
   desc: string; weapon?: WeaponDef; stack?: number; heal?: string; uses?: number; stopsBleed?: boolean;
   armor?: { dr: number; zones: Zone[] }; bag?: { w: number; h: number; kg: number }; grenade?: { dmg: string; ap: number; range: number };
 }
@@ -68,7 +68,74 @@ export const ITEMS: Record<string, ItemDef> = {
   suit: { id: 'suit', name: 'VACUUM SUIT', w: 2, h: 3, icon: 'icon_suit', kg: 4.0, type: 'armor', armor: { dr: 1, zones: ['head', 'torso', 'larm', 'rarm', 'lleg', 'rleg'] }, desc: 'Sealed suit. DR 1 everywhere, 2 h of oxygen.' },
   duffel: { id: 'duffel', name: 'GUARD DUFFEL', w: 3, h: 3, icon: 'icon_duffel', kg: 0.9, type: 'bag', bag: { w: 6, h: 4, kg: 10 }, desc: 'Backpack. Grid 6x4, +10 kg carry.' },
   hauler: { id: 'hauler', name: 'HAULER PACK', w: 3, h: 3, icon: 'icon_duffel', kg: 1.4, type: 'bag', bag: { w: 8, h: 6, kg: 15 }, desc: 'Backpack. Grid 8x6, +15 kg carry.' },
+  // ---------------------------------------------------------------- catálogo ampliado (02-reglas/04-objetos.md)
+  // armas de fuego y de energía
+  smg: { id: 'smg', name: 'MACHINE PISTOL', w: 2, h: 2, icon: 'icon_smg', kg: 1.8, type: 'weapon', desc: 'Light, fast and always hungry for 9mm.',
+    weapon: { acc: 0, dmg: '1d6', ap: 3, range: 7, mag: 15, ammo: 'ammo9', skill: 'FIREARMS' } },
+  longrifle: { id: 'longrifle', name: 'LONG RIFLE', w: 5, h: 1, icon: 'icon_Gun_Sniper', kg: 4.6, type: 'weapon', desc: 'Bolt action. Slow, patient, final.',
+    weapon: { acc: 3, dmg: '2d6', ap: 5, range: 20, mag: 5, ammo: 'ammo_lr', skill: 'FIREARMS', two: true } },
+  laser: { id: 'laser', name: 'LASER PISTOL', w: 2, h: 2, icon: 'icon_laser', kg: 1.0, type: 'weapon', desc: 'Factory sidearm. Silent, no recoil, eats cells.',
+    weapon: { acc: 1, dmg: '1d8+1', ap: 3, range: 10, mag: 12, ammo: 'cell', skill: 'FIREARMS' } },
+  arc: { id: 'arc', name: 'ARC RIFLE', w: 4, h: 2, icon: 'icon_arc', kg: 4.2, type: 'weapon', desc: 'Lightning on a leash. Natural 19+ stuns.',
+    weapon: { acc: 1, dmg: '2d6', ap: 5, range: 12, mag: 8, ammo: 'cell', skill: 'FIREARMS', two: true, stun: 19 } },
+  // cuerpo a cuerpo
+  knife: { id: 'knife', name: 'FOLDING KNIFE', w: 2, h: 1, icon: 'icon_knife', kg: 0.2, type: 'weapon', desc: 'Small, quick, easy to hide.',
+    weapon: { acc: 1, dmg: '1d4', ap: 2, range: 1, mag: 0, skill: 'MELEE' } },
+  shiv: { id: 'shiv', name: 'CERAMIC KNIFE', w: 2, h: 1, icon: 'icon_shiv', kg: 0.1, type: 'weapon', desc: 'Invisible to scanners. Holds an edge forever.',
+    weapon: { acc: 1, dmg: '1d6', ap: 2, range: 1, mag: 0, skill: 'MELEE' } },
+  pipe: { id: 'pipe', name: 'METAL PIPE', w: 4, h: 1, icon: 'icon_pipe', kg: 1.5, type: 'weapon', desc: 'The riot leader\'s argument.',
+    weapon: { acc: 0, dmg: '1d6', ap: 3, range: 1, mag: 0, skill: 'MELEE' } },
+  axe: { id: 'axe', name: 'FIRE AXE', w: 4, h: 2, icon: 'icon_axe', kg: 2.5, type: 'weapon', desc: 'Behind glass for emergencies. This is one.',
+    weapon: { acc: -1, dmg: '1d10', ap: 4, range: 1, mag: 0, skill: 'MELEE', two: true } },
+  pick: { id: 'pick', name: 'MINING PICK', w: 4, h: 2, icon: 'icon_pick', kg: 3.0, type: 'weapon', desc: 'Built for rock. Works on armor.',
+    weapon: { acc: 0, dmg: '1d8', ap: 4, range: 1, mag: 0, skill: 'MELEE', two: true } },
+  cutter: { id: 'cutter', name: 'PLASMA CUTTER', w: 3, h: 2, icon: 'icon_cutter', kg: 2.2, type: 'weapon', desc: 'Mining tool. Cuts hull plate, and people.',
+    weapon: { acc: 0, dmg: '1d10', ap: 4, range: 1, mag: 0, skill: 'MELEE' } },
+  // munición y explosivos
+  ammo_lr: { id: 'ammo_lr', name: 'LONG RIFLE ROUNDS', w: 1, h: 1, icon: 'icon_ammo_lr', kg: 0.05, type: 'ammo', stack: 10, desc: 'Long rifle ammunition.' },
+  cell: { id: 'cell', name: 'ENERGY CELL', w: 1, h: 1, icon: 'icon_cell', kg: 0.05, type: 'ammo', stack: 24, desc: 'Charges for laser and arc weapons.' },
+  emp: { id: 'emp', name: 'EMP CHARGE', w: 1, h: 1, icon: 'icon_emp', kg: 0.4, type: 'grenade', grenade: { dmg: '1d6', ap: 4, range: 6 }, desc: '1d6 in the blast. Drones and machines take 3d6 instead (DM).' },
+  // protección
+  plates: { id: 'plates', name: 'SCRAP PLATES', w: 2, h: 2, icon: 'icon_plates', kg: 3.0, type: 'armor', armor: { dr: 1, zones: ['torso', 'larm', 'rarm'] }, desc: 'Hammered plates and straps. DR 1 torso and arms.' },
+  riot: { id: 'riot', name: 'RIOT ARMOR', w: 2, h: 3, icon: 'icon_riot', kg: 6.0, type: 'armor', armor: { dr: 2, zones: ['head', 'torso'] }, desc: 'Helmet and plates. DR 2 head and torso.' },
+  // consumibles
+  ration: { id: 'ration', name: 'RATION BAR', w: 1, h: 1, icon: 'icon_ration', kg: 0.2, type: 'med', heal: '1', uses: 1, desc: 'One day of food. Tastes like the wrapper.' },
+  water: { id: 'water', name: 'WATER FLASK', w: 1, h: 2, icon: 'icon_water', kg: 1.0, type: 'med', heal: '0', uses: 3, desc: 'Clean water. 3 days.' },
+  pills: { id: 'pills', name: 'PAINKILLERS', w: 1, h: 1, icon: 'icon_pills', kg: 0.1, type: 'med', heal: '1d4', uses: 3, desc: 'Heals 1d4. 3 doses.' },
+  biogel: { id: 'biogel', name: 'BIOGEL POUCH', w: 1, h: 2, icon: 'icon_biogel', kg: 0.3, type: 'med', heal: '2d6', uses: 1, stopsBleed: true, desc: 'Grown, not made. Heals 2d6 and seals wounds. It moves a little.' },
+  o2: { id: 'o2', name: 'O2 CANISTER', w: 1, h: 2, icon: 'icon_o2', kg: 1.2, type: 'med', heal: '0', uses: 1, desc: '+1 hour of air for a vacuum suit.' },
+  adrenal: { id: 'adrenal', name: 'ADRENAL SHOT', w: 1, h: 2, icon: 'icon_Prop_Syringe', kg: 0.1, type: 'med', heal: '1d6', uses: 1, desc: 'Heals 1d6. +2 AP next turn (DM).' },
+  // herramientas
+  toolkit: { id: 'toolkit', name: 'TOOLKIT', w: 3, h: 2, icon: 'icon_toolkit', kg: 3.0, type: 'tool', desc: '+2 to Engineering. Repairs weapons and armor.' },
+  wristterm: { id: 'wristterm', name: 'WRIST TERMINAL', w: 1, h: 1, icon: 'icon_wristterm', kg: 0.3, type: 'tool', desc: 'Cracked screen. +1 to Hacking when plugged in.' },
+  bypass: { id: 'bypass', name: 'BYPASS SPIKE', w: 2, h: 1, icon: 'icon_bypass', kg: 0.2, type: 'tool', desc: '+2 to force an electronic lock. Burns out on a 1.' },
+  dosimeter: { id: 'dosimeter', name: 'DOSIMETER', w: 1, h: 1, icon: 'icon_dosimeter', kg: 0.3, type: 'tool', desc: 'Clicks near radiation. The DM tells you how fast.' },
+  cuffs: { id: 'cuffs', name: 'MAG CUFFS', w: 2, h: 1, icon: 'icon_cuffs', kg: 0.4, type: 'tool', desc: 'Magnetic restraints. Strength 18 to break.' },
+  starmap: { id: 'starmap', name: 'STAR CHART', w: 2, h: 1, icon: 'icon_starmap', kg: 0.2, type: 'tool', desc: 'Stolen navigation slate. +2 to Science when plotting.' },
+  // efectos personales
+  photo: { id: 'photo', name: 'OLD PHOTO', w: 1, h: 1, icon: 'icon_photo', kg: 0.01, type: 'misc', desc: 'Someone who stayed behind.' },
+  amulet: { id: 'amulet', name: 'SUN AMULET', w: 1, h: 1, icon: 'icon_amulet', kg: 0.1, type: 'misc', desc: 'Brass and glass. It hums at night.' },
+  aicore: { id: 'aicore', name: 'DORMANT AI CORE', w: 1, h: 1, icon: 'icon_aicore', kg: 0.6, type: 'misc', desc: 'Fist-sized. Switched off. Probably.' },
+  chip: { id: 'chip', name: 'DATA CHIP', w: 1, h: 1, icon: 'icon_chip', kg: 0.01, type: 'misc', desc: 'Encrypted files. Someone wanted these buried.' },
+  patch: { id: 'patch', name: 'CREW PATCH', w: 1, h: 1, icon: 'icon_patch', kg: 0.01, type: 'misc', desc: 'Insignia of a pirate crew nobody remembers.' },
+  // salvamento y piezas de nave
+  scrap: { id: 'scrap', name: 'SCRAP METAL', w: 2, h: 1, icon: 'icon_scrap', kg: 0.5, type: 'misc', stack: 10, desc: 'Raw material for repairs.' },
+  wire: { id: 'wire', name: 'COPPER WIRE', w: 1, h: 1, icon: 'icon_wire', kg: 0.2, type: 'misc', stack: 5, desc: 'Raw material for electronics.' },
+  circuit: { id: 'circuit', name: 'CIRCUIT BOARD', w: 1, h: 1, icon: 'icon_circuit', kg: 0.1, type: 'misc', stack: 5, desc: 'Salvaged electronics.' },
+  fuelrod: { id: 'fuelrod', name: 'FUEL ROD', w: 1, h: 2, icon: 'icon_fuelrod', kg: 2.0, type: 'misc', desc: 'Reactor fuel. Keep it away from your lap.' },
+  capacitor: { id: 'capacitor', name: 'SHIELD CAPACITOR', w: 1, h: 2, icon: 'icon_capacitor', kg: 1.5, type: 'misc', desc: 'Ship part. +2 to max shields once installed.' },
+  hullpatch: { id: 'hullpatch', name: 'HULL PATCH KIT', w: 2, h: 1, icon: 'icon_hullpatch', kg: 2.5, type: 'misc', desc: 'Restores 1d6 hull with an Engineering 13 check.' },
+  shard: { id: 'shard', name: 'STRANGE SHARD', w: 1, h: 1, icon: 'icon_shard', kg: 0.2, type: 'misc', desc: 'Violet crystal, warm to the touch.' },
 };
+
+/** objeto inicial por antecedente (02-reglas/02-creacion-de-personaje.md). Clave: antecedente sin acentos, en minúsculas */
+export const BG_ITEMS: Record<string, [string, Partial<ItemInst>?][]> = {
+  'contrabandista': [['knife'], ['starmap']], 'soldado desertor': [['plates']], 'hacker': [['wristterm']], 'medico caido': [['medkit', { uses: 3 }]],
+  'saboteador': [['toolkit']], 'lider de disturbios': [['pipe']], 'minero sindicalista': [['cutter']], 'inocente': [['photo']], 'denunciante': [['chip']],
+  'criminal genetico': [], 'sectario del sol': [['amulet']], 'pirata del cinturon': [['patch']], 'cazarrecompensas': [['cuffs']],
+  'traficante de ia': [['aicore']], 'tecnico de reactor': [['dosimeter']], 'asesino': [['shiv']],
+};
+export const bgKey = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
 export type Zone = 'head' | 'torso' | 'larm' | 'rarm' | 'lleg' | 'rleg';
 export const ZONES: { id: Zone; name: string; mod: number }[] = [

@@ -3,7 +3,7 @@ import { Application, Container, Graphics, Rectangle } from 'pixi.js';
 import { Board, loadMap, loadSprite, Actor, type MapData } from './board';
 import { type Hex, key, hexDist, facing } from './hex';
 import type { Net, PlayerState, World, EnemyState, CombatState, LogEntry, DmgEvent, DmCmd } from './net';
-import { ITEMS, LOOT, ENEMIES, FISTS, ZONES, LOOKS, enemyTag, mkItem, rollDice, bon, type Sheet, type ItemInst, type Zone } from './data';
+import { BG_ITEMS, bgKey, ITEMS, LOOT, ENEMIES, FISTS, ZONES, LOOKS, enemyTag, mkItem, rollDice, bon, type Sheet, type ItemInst, type Zone } from './data';
 import { type Inv, createInvUI, type InvUI, activeWeapon, attackBonus, hitChance, armorDR, findItem, removeItem, carryMax, weight, autoPlace, packSize } from './inventory';
 import { Hud } from './hudui';
 import * as UI from './panels';
@@ -13,7 +13,7 @@ import { sfx } from './sfx';
 
 const W = 640, SCENE_H = 310;
 type SpriteSet = Awaited<ReturnType<typeof loadSprite>>;
-interface Save { look?: string; sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }; map: string; q?: number; r?: number; aboard?: boolean }
+interface Save { bgItems?: string; look?: string; sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }; map: string; q?: number; r?: number; aboard?: boolean }
 
 export class Game {
   app!: Application; board?: Board; hud = new Hud(); inv!: InvUI; trading!: Trading; ship!: Ship;
@@ -31,6 +31,15 @@ export class Game {
     if (sheet.imported) { this.save.sheet = sheet; this.save.body.maxhp = sheet.hp; this.save.body.hp = Math.min(this.save.body.hp, sheet.hp); }
   }
   get sheet() { return this.save.sheet; }
+  /** catálogo de objetos (pruebas y herramientas) */
+  itemsCatalog() { return ITEMS; }
+  /** objeto inicial del antecedente: una sola vez por antecedente importado */
+  grantBackground() {
+    const k = bgKey(this.sheet.background || ''); const list = BG_ITEMS[k]; if (!list || this.save.bgItems === k || this.dm) return;
+    const names: string[] = [];
+    for (const [id, extra] of list) { const it = mkItem(id, extra); if (autoPlace(this.save.inv.pockets, 4, 2, it) || (packSize(this.save.inv)[0] > 0 && autoPlace(this.save.inv.pack, ...packSize(this.save.inv), it))) names.push(ITEMS[id].name); }
+    this.save.bgItems = k; this.persist(); if (names.length) this.localLog(`> From your past: ${names.join(', ')}.`);
+  }
   persist() { localStorage.setItem('nox-save-' + this.name, JSON.stringify(this.save)); this.publish(); }
   myId() { return 'p:' + this.net.uid; }
 
@@ -60,7 +69,7 @@ export class Game {
     this.trading = new Trading(this); this.ship = new Ship(this);
     document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.key, #hotspots div, .task, .unit, .zonebtn, .skill, .it.act, .st .key')) sfx('click'); }, true);
     this.bindInput(); this.bindButtons(); if (this.dm) UI.roster(this);
-    this.ship.restore();
+    this.ship.restore(); this.grantBackground();
     this.app.ticker.add(() => this.tick());
     setInterval(() => this.combatWatch(), 400);
   }
@@ -476,6 +485,12 @@ export class Game {
     if (c.kind === 'heal' && !b.dead) { b.hp = Math.min(b.maxhp, b.hp + (c.n || 5)); this.net.log(`> The DM patches up ${name} (+${c.n || 5} HP).`); }
     if (c.kind === 'full' && !b.dead) { b.hp = b.maxhp; b.bleed = 0; b.zones = {}; b.stun = false; this.net.log(`> ${name} is fully restored.`); }
     if (c.kind === 'revive') { b.dead = false; b.hp = Math.max(b.hp, Math.ceil(b.maxhp / 2)); b.bleed = 0; b.stun = false; b.zones = {}; this.board?.actors.get(this.myId())?.setDead(false); this.net.log(`> ${name} is back on their feet.`); }
+    if (c.kind === 'give' && c.item && ITEMS[c.item]) {
+      const d = ITEMS[c.item]; const it = mkItem(c.item, d.stack ? { qty: Math.max(1, Math.min(d.stack, c.n || d.stack)) } : {}); const inv = this.save.inv;
+      const ok = autoPlace(inv.pockets, 4, 2, it) || (packSize(inv)[0] > 0 && autoPlace(inv.pack, ...packSize(inv), it));
+      if (ok) this.net.log(`> ${name} receives ${d.name}${it.qty ? ` x${it.qty}` : ''}.`);
+      else this.net.log(`> No room for ${d.name}: ${name}'s pockets and pack are full.`);
+    }
     this.persist(); this.updateHud(); this.inv.refresh();
   }
   /** abre las 5 celdas del bloque C desde cualquier mapa */

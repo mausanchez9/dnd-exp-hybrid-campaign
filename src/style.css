@@ -50,7 +50,7 @@ body { display: flex; align-items: center; justify-content: center; }
 #tip b { color: #ffdb73; font-weight: 700; }
 #wtext { position: absolute; pointer-events: none; font: 8px 'Silkscreen'; }
 #wtext .ammo { position: absolute; right: 2px; top: 2px; color: #8fd3dc; }
-#wtext .wn { position: absolute; left: 2px; bottom: 1px; color: #d8d0b8; }
+#wtext .wn { position: absolute; left: 2px; bottom: 1px; color: #d8d0b8; max-width: 50%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #wtext .wm { position: absolute; right: 2px; bottom: 1px; color: #ff7a0d; font-weight: 700; }
 #stage.myturn #hotspots div[title^="END TURN"] { box-shadow: 0 0 0 1px rgba(255,219,115,.0); }
 
@@ -152,7 +152,7 @@ body { display: flex; align-items: center; justify-content: center; }
 #roster.min { width: auto; }
 #labels .name.sel { color: #ffdb73; text-shadow: 0 0 4px rgba(255,219,115,.7), 1px 1px #000; }
 
-#panels .pl { display: grid; grid-template-columns: 1fr 38px 22px 30px 26px 28px; gap: 3px; align-items: center; margin: 1px 0; }
+#panels .pl { display: grid; grid-template-columns: 1fr 38px 22px 30px 26px 28px 32px; gap: 3px; align-items: center; margin: 1px 0; }
 #panels .pl button { font: 8px 'Silkscreen'; background: #15191b; color: #b9b199; border: 0; cursor: pointer; padding: 1px 0; }
 #panels .pl button:hover { color: #ffdb73; }
 .whisper { position: absolute; inset: 0 0 100px 0; z-index: 40; display: grid; place-content: center; text-align: center; cursor: pointer; background: rgba(4,6,8,.82);
@@ -238,3 +238,7 @@ body { display: flex; align-items: center; justify-content: center; }
 #panels .look { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 1px; background: #071215; border: 1px solid #1f6b76; cursor: pointer; }
 #panels .look i { width: 40px; height: 44px; background-size: 120px auto; background-position: -40px -246px; background-repeat: no-repeat; image-rendering: pixelated; }
 #panels .look small { font: 7px 'Silkscreen'; color: #4f7680; } #panels .look.on { border-color: #ffdb73; } #panels .look.on small { color: #ffdb73; }
+/* DM: dar objeto */
+#panels .gi { width: 100%; background: #071215; border: 1px solid #1f6b76; color: #d5eef2; font: 14px 'VT323'; margin-bottom: 4px; }
+#panels .gq { width: 48px; background: #071215; border: 1px solid #1f6b76; color: #d5eef2; font: 14px 'VT323'; }
+#panels .gd { min-height: 24px; }

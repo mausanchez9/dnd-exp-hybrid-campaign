@@ -34,7 +34,7 @@ export interface World {
   challenge?: Challenge | null;
   ship?: ShipState | null;
 }
-export interface DmCmd { kind: 'heal' | 'full' | 'revive'; n?: number; t: number }
+export interface DmCmd { kind: 'heal' | 'full' | 'revive' | 'give'; n?: number; item?: string; t: number }
 /** trueque entre dos reclusos: cada lado ofrece copias de sus objetos; al estar ambos READY cada cliente aplica su lado */
 export interface Trade {
   id: string; a: string; b: string; an: string; bn: string; map: string;

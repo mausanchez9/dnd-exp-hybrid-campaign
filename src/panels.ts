@@ -1,7 +1,7 @@
 // Paneles de hardware (DOM): menú/DM, habilidades, ficha, mapa, apuntar, dados, avisos, tooltip.
 import type { Game } from './game';
 import type { Hex } from './hex';
-import { SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, LOOKS, bon, enemyTag, parseSheet, type Zone } from './data';
+import { ITEMS, SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, LOOKS, bon, enemyTag, parseSheet, type Zone } from './data';
 import { emptyWorld } from './net';
 import { sfx, sound } from './sfx';
 
@@ -102,7 +102,7 @@ export function charPanel(g: Game) {
   el.querySelector('.doimp')!.addEventListener('click', () => {
     const t = (el.querySelector('.imp') as HTMLTextAreaElement).value; const sh = parseSheet(t, g.sheet.name);
     if (!sh) { (el.querySelector('.msg') as HTMLElement).textContent = 'NOT AN INMATE FILE'; return; }
-    g.save.sheet = sh; g.save.body.maxhp = sh.hp; g.save.body.hp = Math.min(g.save.body.hp, sh.hp) || sh.hp; g.persist(); g.updateHud(); charPanel(g);
+    g.save.sheet = sh; g.save.body.maxhp = sh.hp; g.save.body.hp = Math.min(g.save.body.hp, sh.hp) || sh.hp; g.persist(); g.grantBackground(); g.updateHud(); g.inv.refresh(); charPanel(g);
   });
 }
 
@@ -134,7 +134,7 @@ Click another inmate: barter.</p>
     const ents = Object.values(g.world.enemies || {}).filter((e) => e.map === g.board?.data.id)
       .map((e) => `<div class="ent"><span><b>${enemyTag(e.id)}</b> ${ENEMIES[e.kind].name}</span><b>${e.dead ? 'DEAD' : e.hp + '/' + e.maxhp}</b><button data-e="${e.id}" data-d="-1">−</button><button data-e="${e.id}" data-d="1">+</button></div>`).join('');
     const pls = Object.values(g.players).filter((p) => !p.dm).map((p) => `<div class="pl"><span>${esc(p.name)} <small>${p.aboard ? 'MLR-7' : p.map}</small></span><b>${p.dead ? 'DEAD' : p.hp + '/' + p.maxhp}</b>`
-      + `<button data-p="${p.uid}" data-k="heal">+5</button><button data-p="${p.uid}" data-k="full">FULL</button><button data-p="${p.uid}" data-k="revive">REV</button><button data-p="${p.uid}" data-k="msg">MSG</button></div>`).join('');
+      + `<button data-p="${p.uid}" data-k="heal">+5</button><button data-p="${p.uid}" data-k="full">FULL</button><button data-p="${p.uid}" data-k="revive">REV</button><button data-p="${p.uid}" data-k="msg">MSG</button><button data-p="${p.uid}" data-k="give">GIVE</button></div>`).join('');
     el.querySelector('.scr')!.innerHTML = `
       <div class="row"><button class="key cb">${c ? 'END COMBAT' : 'START COMBAT'}</button><button class="key ai">${c && c.ai ? 'ENEMY AI: ON' : 'ENEMY AI: OFF'}</button>
       <button class="key sec">${g.secret ? 'SECRET ROLLS: ON' : 'SECRET ROLLS: OFF'}</button><button class="key fog">${g.fogDM ? 'FOG: PLAYER VIEW' : 'FOG: OFF'}</button></div>
@@ -161,6 +161,7 @@ Click another inmate: barter.</p>
     el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => {
       const uid = (b as HTMLElement).dataset.p!, k = (b as HTMLElement).dataset.k!;
       if (k === 'msg') return whisperForm(g, uid);
+      if (k === 'give') return giveForm(g, uid);
       g.dmSend(uid, k === 'heal' ? { kind: 'heal', n: 5 } : { kind: k as 'full' | 'revive' });
     }));
     el.querySelectorAll('[data-e]').forEach((b) => b.addEventListener('click', () => {
@@ -213,6 +214,23 @@ function whisperForm(g: Game, uid: string) {
     <div class="row"><button class="key send">SEND</button><button class="key back">BACK</button></div>`);
   (el.querySelector('.wm') as HTMLTextAreaElement).focus();
   el.querySelector('.send')!.addEventListener('click', () => { g.whisperTo(uid, (el.querySelector('.wm') as HTMLTextAreaElement).value); g.localLog(`> Message sent to ${name}.`); menu(g); });
+  el.querySelector('.back')!.addEventListener('click', () => menu(g));
+}
+const GIVE_GROUPS: [string, string[]][] = [['WEAPONS', ['weapon']], ['AMMO & EXPLOSIVES', ['ammo', 'grenade']], ['ARMOR & PACKS', ['armor', 'bag']],
+  ['MEDS & SUPPLIES', ['med']], ['TOOLS', ['tool']], ['KEYS', ['key']], ['PERSONAL & SALVAGE', ['misc']]];
+/** DM: dar un objeto del catálogo a un recluso (lo coloca el cliente del jugador, en bolsillos o mochila) */
+function giveForm(g: Game, uid: string) {
+  const name = g.players[uid]?.name || '?';
+  const opts = GIVE_GROUPS.map(([lab, types]) => `<optgroup label="${lab}">${Object.values(ITEMS).filter((d) => types.includes(d.type))
+    .map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</optgroup>`).join('');
+  const el = panel(`GIVE ITEM // ${esc(name)}`, 300, 140, `<select class="gi">${opts}</select>
+    <div class="row"><label>QTY <input class="gq" type="number" min="1" max="60" value="1"></label></div>
+    <p class="dim gd"></p>
+    <div class="row"><button class="key send">GIVE</button><button class="key back">BACK</button></div>`);
+  const sel = el.querySelector('.gi') as HTMLSelectElement, q = el.querySelector('.gq') as HTMLInputElement, info = el.querySelector('.gd') as HTMLElement;
+  const show = () => { const d = ITEMS[sel.value]; info.textContent = d.desc; q.disabled = !d.stack; if (d.stack) q.max = String(d.stack); };
+  sel.addEventListener('change', show); show();
+  el.querySelector('.send')!.addEventListener('click', () => { g.dmSend(uid, { kind: 'give', item: sel.value, n: +q.value || 1 }); g.localLog(`> ${ITEMS[sel.value].name} sent to ${name}.`); menu(g); });
   el.querySelector('.back')!.addEventListener('click', () => menu(g));
 }
 /** mensaje privado recibido: interferencia magenta en pantalla, clic para cerrar */
