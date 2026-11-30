@@ -282,9 +282,17 @@ export class Game {
       const inside = sx >= fx - half && sx <= fx + half && sy >= fy + top && sy <= fy + bot;
       if (inside && (!best || a.view.zIndex > best.view.zIndex)) best = a;
     }
+    const px = sx + b.camX, py = sy + b.camY;
+    if (best && !best.id.startsWith('p:')) return best.hex;
+    // puertas: toda la reja o la hoja en pantalla es clicable (antes solo la franja del piso; el DM no podía abrir celdas)
+    // y ganan sobre un recluso parado detrás de la reja
+    for (const [id, d] of Object.entries(b.data.doors)) if (!b.doorOpen[id] && b.boxHit(d.rect, 1.4, px, py)) {   // solo cerradas: abiertas no se dibujan
+      const dh = b.map.hexes.filter((h) => h.door === id); if (!dh.length) continue;
+      const cx = (d.rect[0] + d.rect[2]) / 2, cy = (d.rect[1] + d.rect[3]) / 2;
+      return dh.sort((p, q) => Math.hypot(p.wx - cx, p.wy - cy) - Math.hypot(q.wx - cx, q.wy - cy))[0];
+    }
     if (best) return best.hex;
     // contenedores: todo su volumen en pantalla es clicable (las casillas de debajo son sólidas)
-    const px = sx + b.camX, py = sy + b.camY;
     for (const ct of b.data.containers) if (b.boxHit(ct.rect, 1.3, px, py)) { const h = b.hexNearRect(ct.rect); if (b.isVisible(h) || this.dm) return h; }
     return b.pick(sx, sy);
   }
