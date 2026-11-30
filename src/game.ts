@@ -9,6 +9,7 @@ import { Hud } from './hudui';
 import * as UI from './panels';
 import { Trading } from './trade';
 import { Ship } from './ship';
+import { sfx } from './sfx';
 
 const W = 640, SCENE_H = 310;
 type SpriteSet = Awaited<ReturnType<typeof loadSprite>>;
@@ -19,7 +20,7 @@ export class Game {
   sprites: Record<string, SpriteSet> = {};
   me!: PlayerState; save!: Save; players: Record<string, PlayerState> = {}; world: World;
   hover?: Hex; preview: Hex[] = []; tracer = new Graphics(); loading = false; lastDice = 0; lastFx = 0; aiBusy = false;
-  throwing: ItemInst | null = null; pending: (() => void) | null = null; private lastTurnKey = ''; private seenDmg = new Set<string>();
+  throwing: ItemInst | null = null; private wasFight = false; pending: (() => void) | null = null; private lastTurnKey = ''; private seenDmg = new Set<string>();
   fogDM = false; secret = false; logs: LogEntry[] = [];
   /** DM: unidad enemiga seleccionada ('e:guard1'); clic derecho la mueve o ataca con ella */
   sel?: string; private selTurnKey = '';
@@ -56,6 +57,7 @@ export class Game {
     await this.enterMap(this.save.map, this.save.q !== undefined ? [this.save.q, this.save.r!] : undefined);
     this.net.log(`> ${this.sheet.name}${this.dm ? ' [DM]' : ''} connected.`);
     this.trading = new Trading(this); this.ship = new Ship(this);
+    document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.key, #hotspots div, .task, .unit, .zonebtn, .skill, .it.act, .st .key')) sfx('click'); }, true);
     this.bindInput(); this.bindButtons(); if (this.dm) UI.roster(this);
     this.ship.restore();
     this.app.ticker.add(() => this.tick());
@@ -141,6 +143,9 @@ export class Game {
   }
   onWorld(w: World) {
     this.world = w; const b = this.board; if (!b || this.loading) return;
+    // sonidos: puertas que cambian y el combate que empieza en mi mapa
+    const ds = w.doors[b.data.id] || {}; if (Object.keys(b.data.doors).some((id) => !!ds[id]?.open !== !!b.doorOpen[id])) sfx('door');
+    const fight = !!(w.combat?.active && w.combat.map === b.data.id); if (fight && !this.wasFight) sfx('alarm'); this.wasFight = fight;
     b.setDoors(w.doors[b.data.id]); this.syncEnemies(); this.refreshFog();
     // daño recibido
     const box = w.dmg?.[this.net.uid];
@@ -719,6 +724,7 @@ export class Game {
       if (fx.hit && fx.kind !== 'boom') g.circle(to.x, to.y - 30, 3).fill({ color: 0xff5847, alpha: 1 - t / 8 });
       if (t < 10) requestAnimationFrame(draw); else g.clear(); };
     draw();
+    sfx(fx.kind === 'boom' ? 'boom' : fx.kind === 'melee' ? 'melee' : 'shot'); if (fx.kind !== 'boom') setTimeout(() => sfx(fx.hit ? 'hit' : 'miss'), 140);
     const tgt = [...b.actors.values()].find((a) => a.id === fx.target); if (tgt && fx.hit && !this.isDead(tgt.id)) setTimeout(() => tgt.setAnim('hit'), 150);
   }
 

@@ -3,6 +3,7 @@ import type { Game } from './game';
 import type { Hex } from './hex';
 import { SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, bon, enemyTag, parseSheet, type Zone } from './data';
 import { emptyWorld } from './net';
+import { sfx, sound } from './sfx';
 
 export const SKILL_ATTR: Record<string, string> = Object.fromEntries(SKILLS.map((s) => [s[0], s[2]]));
 const layer = () => document.getElementById('panels')!;
@@ -44,7 +45,7 @@ export function aim(_g: Game, t: { target: string; def: number; cover: number; c
 let diceT: number | undefined;
 export function dice(d: { d: number; mod: number; vs?: number; who: string; crit?: string }) {
   let el = document.getElementById('dice'); if (!el) { el = document.createElement('div'); el.id = 'dice'; document.getElementById('stage')!.appendChild(el); }
-  el.className = 'show'; clearTimeout(diceT); let n = 0;
+  el.className = 'show'; clearTimeout(diceT); let n = 0; sfx('dice');
   const roll = () => { n++; const v = n < 10 ? 1 + Math.floor(Math.random() * 20) : d.d;
     el!.innerHTML = `<div class="d20 ${n >= 10 ? d.crit || '' : ''}"><span>${v}</span></div><div class="dl">${esc(d.who)}<br>${n >= 10 ? `${d.d} ${d.mod >= 0 ? '+' : ''}${d.mod} = ${d.d + d.mod}${d.vs !== undefined ? ` vs ${d.vs}` : ''}` : 'ROLLING...'}</div>`;
     if (n < 10) diceT = window.setTimeout(roll, 45 + n * 8); else diceT = window.setTimeout(() => (el!.className = ''), 2200); };
@@ -115,11 +116,17 @@ export function mapPanel(g: Game) {
 
 // ------------------------------------------------------------------ menú / DM
 export function menu(g: Game) {
-  if (!g.dm) return panel('MENU', 280, 150, `<p class="pre">I  inventory      SPACE  end turn
+  if (!g.dm) {
+    const el = panel('MENU', 280, 170, `<p class="pre">I  inventory      SPACE  end turn
 R  reload         1-4    quick slots
 C  recenter       WASD   pan the view
-Right-click while dragging: rotate.</p>
-<div class="row"><button class="key fog">EXPLORED MAP: RESET</button></div>`).querySelector('.fog')!.addEventListener('click', () => { localStorage.removeItem('nox-explored-' + g.board!.data.id); location.reload(); });
+Right-click while dragging: rotate.
+Click another inmate: barter.</p>
+<div class="row"><button class="key fog">EXPLORED MAP: RESET</button></div>${soundRow()}`);
+    bindSound(g, el);
+    el.querySelector('.fog')!.addEventListener('click', () => { localStorage.removeItem('nox-explored-' + g.board!.data.id); location.reload(); });
+    return el;
+  }
   panel('DM CONSOLE', 380, 230, '', (el) => {
     const c = g.combat();
     const ents = Object.values(g.world.enemies || {}).filter((e) => e.map === g.board?.data.id)
@@ -133,6 +140,7 @@ Right-click while dragging: rotate.</p>
       <h4>ENEMIES HERE</h4>${ents || '<p class="dim">none</p>'}
       <h4>INMATES</h4>${pls || '<p class="dim">none online</p>'}
       <div class="row"><button class="key cells">OPEN ALL CELLS</button><button class="key br">SPAWN BRANN</button><button class="key rs">RESET WORLD</button></div>
+      ${soundRow()}
       <div class="row"><button class="key ch">${g.world.challenge?.active ? 'RESET HANGAR CHALLENGE' : 'START HANGAR CHALLENGE'}</button><button class="key bridge">MLR-7 BRIDGE</button></div>`;
     el.querySelector('.cb')!.addEventListener('click', () => (g.combat() ? g.endCombat('> The DM ends the combat.') : g.startCombat('The DM calls it.')));
     el.querySelector('.ai')!.addEventListener('click', () => { const c = g.combat(); if (c) g.net.setWorld('combat/ai', !c.ai); });
@@ -145,7 +153,7 @@ Right-click while dragging: rotate.</p>
       g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.setWorld('challenge', null); g.net.setWorld('ship', null); g.net.setWorld('trades', null); g.net.log('> The DM resets the facility.');
       setTimeout(() => g.enterMap(g.board!.data.id), 300);
     }));
-    el.querySelector('.cells')!.addEventListener('click', () => g.openAllCells());
+    bindSound(g, el); el.querySelector('.cells')!.addEventListener('click', () => g.openAllCells());
     el.querySelector('.ch')!.addEventListener('click', () => g.ship.challengeReset(!g.world.challenge?.active));
     el.querySelector('.bridge')!.addEventListener('click', () => { closeAll(); g.ship.toggleBridge(true); });
     el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => {
@@ -208,5 +216,16 @@ function whisperForm(g: Game, uid: string) {
 /** mensaje privado recibido: interferencia magenta en pantalla, clic para cerrar */
 export function whisper(text: string) {
   const el = document.createElement('div'); el.className = 'whisper'; el.innerHTML = `<div>${esc(text)}</div><small>CLICK TO DISMISS</small>`;
-  el.addEventListener('click', () => el.remove()); document.getElementById('stage')!.appendChild(el);
+  el.addEventListener('click', () => el.remove()); document.getElementById('stage')!.appendChild(el); sfx('glitch');
+}
+
+// ------------------------------------------------------------------ sonido
+function soundRow() {
+  return `<div class="row snd"><button class="key mute">SOUND: ${sound.on ? 'ON' : 'OFF'}</button><label>VOLUME <input type="range" class="vol" min="0" max="100" value="${Math.round(sound.vol * 100)}"></label></div>`;
+}
+function bindSound(g: Game, el?: HTMLElement) {
+  const root = el || (document.querySelector('#panels .hw') as HTMLElement); if (!root) return root;
+  root.querySelector('.mute')?.addEventListener('click', (e) => { sound.set(!sound.on); (e.target as HTMLElement).textContent = `SOUND: ${sound.on ? 'ON' : 'OFF'}`; sfx('click'); });
+  root.querySelector('.vol')?.addEventListener('change', (e) => { sound.set(sound.on, +(e.target as HTMLInputElement).value / 100); sfx('beep'); });
+  void g; return root;
 }

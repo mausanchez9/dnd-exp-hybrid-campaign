@@ -1,6 +1,7 @@
 // Tablero: fondo + sprites recortados ordenados por profundidad, actores, niebla, cámara.
 import { Assets, Container, Graphics, Rectangle, Sprite, Texture, AlphaFilter, BlurFilter } from 'pixi.js';
 import { HexMap, type Hex, key, facing } from './hex';
+import { sfx } from './sfx';
 
 export interface SpriteRec { id: string; kind: 'occ' | 'door'; img: string; x: number; y: number; w: number; h: number; aabb: number[] }
 export interface DoorDef { rect: number[]; wall: boolean; locked?: string; label?: string; hack?: number }
@@ -61,7 +62,7 @@ export class Actor {
   setAnim(a: string) { if (this.dead && a !== 'death') return; if (this.sp.frames[a]) { this.anim = a; this.animT = performance.now(); } }
   setDead(d: boolean, instant = false) {
     if (d === this.dead) return; this.dead = d;
-    if (d) { this.path = []; this.moving = false; this.anim = 'death'; this.animT = instant ? performance.now() - 10000 : performance.now(); }
+    if (d) { this.path = []; this.moving = false; this.anim = 'death'; this.animT = instant ? performance.now() - 10000 : performance.now(); if (!instant && this.view.visible) sfx('death'); }
     else { this.anim = 'walk'; }
   }
   tick(now: number) {

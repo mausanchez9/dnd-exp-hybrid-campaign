@@ -4,6 +4,7 @@ import type { Game } from './game';
 import type { Challenge, ShipState, Station } from './net';
 import { bon, rollDice, type Attr } from './data';
 import { SKILL_ATTR } from './panels';
+import { sfx } from './sfx';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const BASE = import.meta.env.BASE_URL;
@@ -24,6 +25,7 @@ export const STATIONS: { id: Station; name: string; file: string; skill: string 
 const STEPS: (Station | 'enemy')[] = ['eng', 'comms', 'helm', 'gun', 'nav', 'enemy'];
 const MLR = { hull: 30, shields: 6, def: 12 }, FOE = { hull: 40, shields: 8, def: 13, atk: 5, missile: 6 };
 export const JUMP_CHARGES = 4;
+export const BRIDGE_ART = 'bridge_a_iso.png';
 
 const noMods = () => ({ def: 0, jam: 0, scan: 0, S: 0, E: 0, W: 0, gun: 0, dbl: false });
 export const newShip = (adv = 0): ShipState => ({
@@ -39,6 +41,8 @@ export class Ship {
   constructor(private g: Game) {
     const stage = document.getElementById('stage')!;
     this.bridge = mk('bridge', stage); this.chal = mk('challenge', stage); this.fx = mk('jumpfx', stage);
+    // fondo del puente: propuesta A (isométrica). Las otras: bridge_b_cockpit.png, bridge_c_schematic.png
+    this.bridge.style.backgroundImage = `url(${BASE}ui/${BRIDGE_ART})`;
     this.bridge.addEventListener('click', (e) => this.onBridgeClick(e.target as HTMLElement));
     this.chal.addEventListener('click', (e) => this.onChalClick(e.target as HTMLElement));
     for (const el of [this.bridge, this.chal]) el.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -63,7 +67,7 @@ export class Ship {
   challengeReset(start: boolean) {
     const c: Challenge | null = start ? { active: true, succ: 0, fail: 0, done: false, tasks: {} } : null;
     this.g.net.setWorld('challenge', c); this.csig = '';
-    if (start) this.g.net.log('> HANGAR BAY: the MLR-7 sits locked in its clamps. 3 successes before 3 failures.');
+    if (start) { this.g.net.log('> HANGAR BAY: the MLR-7 sits locked in its clamps. 3 successes before 3 failures.'); sfx('alarm'); }
   }
   private attempt(id: string) {
     const c = this.g.world.challenge; const t = TASKS.find((x) => x.id === id); if (!c || !c.active || c.done || !t || c.tasks?.[id]) return;
@@ -318,10 +322,10 @@ export class Ship {
     if (!show) { this.fx.className = 'hidden'; this.seen = ''; return; }
     const key = `${s.phase}:${s.t}`; if (key === this.seen) return; this.seen = key;
     const glitch = s.cfg.glitch; const since = Date.now() - (s.t || Date.now());
-    const cryo = () => { this.fx.className = 'cryo'; this.fx.innerHTML = glitch ? '<b>CRYOSLEEP ENGAGED</b><small>ELAPSED TIME: ERR</small>' : `<b>JUMP COMPLETE</b><small>ARRIVAL: ${esc((s.cfg.dest || 'DESTINATION').toUpperCase())}</small>`; };
+    const cryo = () => { if (this.fx.className !== 'cryo') sfx('cryo'); this.fx.className = 'cryo'; this.fx.innerHTML = glitch ? '<b>CRYOSLEEP ENGAGED</b><small>ELAPSED TIME: ERR</small>' : `<b>JUMP COMPLETE</b><small>ARRIVAL: ${esc((s.cfg.dest || 'DESTINATION').toUpperCase())}</small>`; };
     if (s.phase === 'cryo' || since > 6000) { cryo(); return; }
-    this.fx.className = 'warp'; this.fx.innerHTML = '<b>JUMP DRIVE ENGAGED</b>';
-    if (glitch) setTimeout(() => { if (this.fx.className === 'warp') { this.fx.className = 'warp tear'; this.fx.innerHTML = '<b>● NAV FAULT</b>'; } }, Math.max(0, 1900 - since));
+    this.fx.className = 'warp'; this.fx.innerHTML = '<b>JUMP DRIVE ENGAGED</b>'; sfx('warp');
+    if (glitch) setTimeout(() => { if (this.fx.className === 'warp') { this.fx.className = 'warp tear'; this.fx.innerHTML = '<b>● NAV FAULT</b>'; sfx('glitch'); } }, Math.max(0, 1900 - since));
     setTimeout(() => { cryo(); if (this.g.dm) this.set('phase', 'cryo'); }, Math.max(0, 5600 - since));
   }
 }

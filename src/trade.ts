@@ -5,6 +5,7 @@ import type { Trade } from './net';
 import { ITEMS, type ItemInst } from './data';
 import { autoPlace, removeItem, packSize, type Inv } from './inventory';
 import { hexDist } from './hex';
+import { sfx } from './sfx';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -112,6 +113,7 @@ export class Trading {
       this.el.innerHTML = s === 'B'
         ? `<div class="plate">BARTER REQUEST</div><div class="scr"><p>${esc(other)} wants to barter with you.</p><div class="row"><button class="key acc">ACCEPT</button><button class="key cancel">DECLINE</button></div></div>`
         : `<div class="plate">BARTER REQUEST</div><div class="scr"><p>Waiting for ${esc(other)}…</p><div class="row"><button class="key cancel">CANCEL</button></div></div>`;
+      if (s === 'B' && !this.el.classList.contains('small')) sfx('beep');
       this.el.className = 'small'; return;
     }
     this.el.className = '';
