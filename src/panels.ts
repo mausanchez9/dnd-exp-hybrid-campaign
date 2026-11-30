@@ -60,6 +60,7 @@ export function tooltip(g: Game, h: Hex | undefined, x: number, y: number) {
     if (g.dm) { txt = `${enemyTag(e.id)} · ${d.name}`; sub = e.dead ? 'DEAD' : `${e.hp}/${e.maxhp} HP · ${g.sel === actor.id ? 'SELECTED' : 'CLICK: SELECT'}`; }
     else { txt = d.name; sub = e.dead ? 'DEAD · LOOT' : `${hpWord(e.hp, e.maxhp)} · ATTACK`; } }
   else if (actor && actor.id.startsWith('p:') && actor.id !== g.myId()) { const p = g.players[actor.id.slice(2)]; txt = p?.name || ''; sub = p ? hpWord(p.hp, p.maxhp) : '';
+    if (!g.dm && p && !p.dead) sub += ' · CLICK: BARTER';
     if (g.dm && g.sel && p && !p.dead) sub += ` · R-CLICK: ${enemyTag(g.sel.slice(2))} ATTACKS`; }
   else if (h.door) { const d = b.data.doors[h.door]; txt = d.label || 'DOOR'; sub = b.doorOpen[h.door] ? 'OPEN · SHIFT+CLICK CLOSES' : d.locked && !g.unlocked(h.door) ? 'LOCKED' : 'CLOSED · OPEN'; }
   else { const ci = b.rectAt(h.wx, h.wy, b.data.containers.map((c) => c.rect), 0.7); if (ci >= 0) { txt = b.data.containers[ci].label; sub = 'OPEN · LOOK'; }
@@ -123,14 +124,16 @@ Right-click while dragging: rotate.</p>
     const c = g.combat();
     const ents = Object.values(g.world.enemies || {}).filter((e) => e.map === g.board?.data.id)
       .map((e) => `<div class="ent"><span><b>${enemyTag(e.id)}</b> ${ENEMIES[e.kind].name}</span><b>${e.dead ? 'DEAD' : e.hp + '/' + e.maxhp}</b><button data-e="${e.id}" data-d="-1">−</button><button data-e="${e.id}" data-d="1">+</button></div>`).join('');
-    const pls = Object.values(g.players).filter((p) => !p.dm).map((p) => `<div class="ent"><span>${esc(p.name)}</span><b>${p.dead ? 'DEAD' : p.hp + '/' + p.maxhp}</b><small>${p.map}</small></div>`).join('');
+    const pls = Object.values(g.players).filter((p) => !p.dm).map((p) => `<div class="pl"><span>${esc(p.name)} <small>${p.aboard ? 'MLR-7' : p.map}</small></span><b>${p.dead ? 'DEAD' : p.hp + '/' + p.maxhp}</b>`
+      + `<button data-p="${p.uid}" data-k="heal">+5</button><button data-p="${p.uid}" data-k="full">FULL</button><button data-p="${p.uid}" data-k="revive">REV</button><button data-p="${p.uid}" data-k="msg">MSG</button></div>`).join('');
     el.querySelector('.scr')!.innerHTML = `
       <div class="row"><button class="key cb">${c ? 'END COMBAT' : 'START COMBAT'}</button><button class="key ai">${c && c.ai ? 'ENEMY AI: ON' : 'ENEMY AI: OFF'}</button>
       <button class="key sec">${g.secret ? 'SECRET ROLLS: ON' : 'SECRET ROLLS: OFF'}</button><button class="key fog">${g.fogDM ? 'FOG: PLAYER VIEW' : 'FOG: OFF'}</button></div>
       ${c ? `<p>ROUND ${c.round} · TURN: <b>${esc(g.entity(c.order[c.turn]).name)}</b> · ${c.ap} AP <button class="key nt">NEXT TURN</button></p>` : ''}
       <h4>ENEMIES HERE</h4>${ents || '<p class="dim">none</p>'}
       <h4>INMATES</h4>${pls || '<p class="dim">none online</p>'}
-      <div class="row"><button class="key br">SPAWN BRANN</button><button class="key rs">RESET WORLD</button></div>`;
+      <div class="row"><button class="key cells">OPEN ALL CELLS</button><button class="key br">SPAWN BRANN</button><button class="key rs">RESET WORLD</button></div>
+      <div class="row"><button class="key ch">${g.world.challenge?.active ? 'RESET HANGAR CHALLENGE' : 'START HANGAR CHALLENGE'}</button><button class="key bridge">MLR-7 BRIDGE</button></div>`;
     el.querySelector('.cb')!.addEventListener('click', () => (g.combat() ? g.endCombat('> The DM ends the combat.') : g.startCombat('The DM calls it.')));
     el.querySelector('.ai')!.addEventListener('click', () => { const c = g.combat(); if (c) g.net.setWorld('combat/ai', !c.ai); });
     el.querySelector('.sec')!.addEventListener('click', () => { g.secret = !g.secret; refreshOpen(g); });
@@ -139,8 +142,16 @@ Right-click while dragging: rotate.</p>
     el.querySelector('.br')!.addEventListener('click', () => { if (g.board?.data.id !== 'blockc') return; if (!g.combat()) g.startCombat('Reinforcements!'); const c = g.combat(); if (c) g.net.setWorld('combat', g.spawnBrann(c)); });
     el.querySelector('.rs')!.addEventListener('click', () => confirm(g, 'RESET WORLD', 'Close all doors, refill containers and respawn every enemy?', () => {
       const w = emptyWorld(); for (const k of Object.keys(w) as (keyof typeof w)[]) g.net.setWorld(k, (w as any)[k]);
-      g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.log('> The DM resets the facility.');
+      g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.setWorld('challenge', null); g.net.setWorld('ship', null); g.net.setWorld('trades', null); g.net.log('> The DM resets the facility.');
       setTimeout(() => g.enterMap(g.board!.data.id), 300);
+    }));
+    el.querySelector('.cells')!.addEventListener('click', () => g.openAllCells());
+    el.querySelector('.ch')!.addEventListener('click', () => g.ship.challengeReset(!g.world.challenge?.active));
+    el.querySelector('.bridge')!.addEventListener('click', () => { closeAll(); g.ship.toggleBridge(true); });
+    el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => {
+      const uid = (b as HTMLElement).dataset.p!, k = (b as HTMLElement).dataset.k!;
+      if (k === 'msg') return whisperForm(g, uid);
+      g.dmSend(uid, k === 'heal' ? { kind: 'heal', n: 5 } : { kind: k as 'full' | 'revive' });
     }));
     el.querySelectorAll('[data-e]').forEach((b) => b.addEventListener('click', () => {
       const e = { ...g.world.enemies[(b as HTMLElement).dataset.e!] }; e.hp = Math.max(0, Math.min(e.maxhp, e.hp + +(b as HTMLElement).dataset.d!)); e.dead = e.hp <= 0;
@@ -183,4 +194,19 @@ export function refreshRoster(g: Game) {
     + (min ? '' : `<div class="scr">${rows || '<p class="dim">No enemies on this map.</p>'}`
     + (here ? `<div class="row"><small>R${c!.round}</small><button class="key et"${cur?.startsWith('e:') ? '' : ' disabled'}>END TURN</button><button class="key ai">AI ${c!.ai ? 'ON' : 'OFF'}</button></div>` : '')
     + `<p class="dim">L-CLICK · TAB: select<br>R-CLICK: move · attack<br>SPACE: end its turn</p></div>`);
+}
+
+// ------------------------------------------------------------------ DM: mensaje privado
+function whisperForm(g: Game, uid: string) {
+  const name = g.players[uid]?.name || '?';
+  const el = panel(`PRIVATE MESSAGE // ${esc(name)}`, 300, 120, `<textarea class="wm" rows="3" maxlength="300" placeholder="Only ${esc(name)} will see this."></textarea>
+    <div class="row"><button class="key send">SEND</button><button class="key back">BACK</button></div>`);
+  (el.querySelector('.wm') as HTMLTextAreaElement).focus();
+  el.querySelector('.send')!.addEventListener('click', () => { g.whisperTo(uid, (el.querySelector('.wm') as HTMLTextAreaElement).value); g.localLog(`> Message sent to ${name}.`); menu(g); });
+  el.querySelector('.back')!.addEventListener('click', () => menu(g));
+}
+/** mensaje privado recibido: interferencia magenta en pantalla, clic para cerrar */
+export function whisper(text: string) {
+  const el = document.createElement('div'); el.className = 'whisper'; el.innerHTML = `<div>${esc(text)}</div><small>CLICK TO DISMISS</small>`;
+  el.addEventListener('click', () => el.remove()); document.getElementById('stage')!.appendChild(el);
 }

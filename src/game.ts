@@ -2,18 +2,20 @@
 import { Application, Container, Graphics, Rectangle } from 'pixi.js';
 import { Board, loadMap, loadSprite, Actor, type MapData } from './board';
 import { type Hex, key, hexDist, facing } from './hex';
-import type { Net, PlayerState, World, EnemyState, CombatState, LogEntry, DmgEvent } from './net';
+import type { Net, PlayerState, World, EnemyState, CombatState, LogEntry, DmgEvent, DmCmd } from './net';
 import { ITEMS, LOOT, ENEMIES, FISTS, ZONES, enemyTag, mkItem, rollDice, bon, type Sheet, type ItemInst, type Zone } from './data';
 import { type Inv, createInvUI, type InvUI, activeWeapon, attackBonus, hitChance, armorDR, findItem, removeItem, carryMax, weight, autoPlace, packSize } from './inventory';
 import { Hud } from './hudui';
 import * as UI from './panels';
+import { Trading } from './trade';
+import { Ship } from './ship';
 
 const W = 640, SCENE_H = 310;
 type SpriteSet = Awaited<ReturnType<typeof loadSprite>>;
-interface Save { sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }; map: string; q?: number; r?: number }
+interface Save { sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }; map: string; q?: number; r?: number; aboard?: boolean }
 
 export class Game {
-  app!: Application; board?: Board; hud = new Hud(); inv!: InvUI;
+  app!: Application; board?: Board; hud = new Hud(); inv!: InvUI; trading!: Trading; ship!: Ship;
   sprites: Record<string, SpriteSet> = {};
   me!: PlayerState; save!: Save; players: Record<string, PlayerState> = {}; world: World;
   hover?: Hex; preview: Hex[] = []; tracer = new Graphics(); loading = false; lastDice = 0; lastFx = 0; aiBusy = false;
@@ -47,13 +49,15 @@ export class Game {
       useItem: (it) => this.useItem(it), inCombat: () => !!this.combat(), spendAP: (n) => this.spendAP(n), canSpend: (n) => this.canSpend(n), enemyDef: () => 12,
     });
     this.me = { uid: this.net.uid, name: this.sheet.name, dm: this.dm, map: this.save.map, q: 0, r: 0, dir: 2, moving: false, t: Date.now(),
-      ...this.save.body, def: this.sheet.def, ini: this.sheet.ini, ap: 5 + bon(this.sheet.attrs.AGI), weapon: '', atk: 0 };
+      ...this.save.body, def: this.sheet.def, ini: this.sheet.ini, ap: 5 + bon(this.sheet.attrs.AGI), weapon: '', atk: 0, aboard: !!this.save.aboard };
     this.net.onLog((l) => this.onLog(l));
     this.net.onWorld((w) => this.onWorld(w));
     this.net.onPlayers((p) => this.onPlayers(p));
     await this.enterMap(this.save.map, this.save.q !== undefined ? [this.save.q, this.save.r!] : undefined);
     this.net.log(`> ${this.sheet.name}${this.dm ? ' [DM]' : ''} connected.`);
+    this.trading = new Trading(this); this.ship = new Ship(this);
     this.bindInput(); this.bindButtons(); if (this.dm) UI.roster(this);
+    this.ship.restore();
     this.app.ticker.add(() => this.tick());
     setInterval(() => this.combatWatch(), 400);
   }
@@ -121,12 +125,12 @@ export class Game {
   }
 
   // ================================================================ sincronización
-  onPlayers(p: Record<string, PlayerState>) { this.players = p; this.syncPlayers(); UI.refreshOpen(this); }
+  onPlayers(p: Record<string, PlayerState>) { this.players = p; this.syncPlayers(); UI.refreshOpen(this); this.trading?.update(); this.ship?.update(); }
   syncPlayers() {
     const b = this.board; if (!b || this.loading) return;
     for (const [uid, st] of Object.entries(this.players)) {
       if (uid === this.net.uid) continue; const id = 'p:' + uid;
-      if (st.map !== b.data.id || st.dm) { this.removeActor(id); continue; }
+      if (st.map !== b.data.id || st.dm || st.aboard) { this.removeActor(id); continue; }
       const h = b.map.get(st.q, st.r); if (!h) continue;
       const a = this.addActor(id, 'inmate', h, st.name + (st.dm ? ' [DM]' : ''), st.dm ? 'dm' : '');
       if (a.hex !== h && !a.moving) { const p = b.map.path(a.hex, h); if (p.length > 1 && p.length < 12) a.walk(p); else { a.hex = h; a.place(h.x, h.y); } }
@@ -145,9 +149,15 @@ export class Game {
       this.net.setWorld(`dmg/${this.net.uid}/${k}`, null); this.takeHit(e);
     }
     const oc = this.inv.containerId(); if (oc) this.inv.syncContainer(w.containers?.[oc]?.items || []);
+    for (const [k, c] of Object.entries(w.dmcmd?.[this.net.uid] || {})) {
+      if (this.seenDmg.has(k)) continue; this.seenDmg.add(k); this.net.setWorld(`dmcmd/${this.net.uid}/${k}`, null); this.applyDmCmd(c);
+    }
+    for (const [k, m] of Object.entries(w.whisper?.[this.net.uid] || {})) {
+      if (this.seenDmg.has(k)) continue; this.seenDmg.add(k); this.net.setWorld(`whisper/${this.net.uid}/${k}`, null); UI.whisper(m.text);
+    }
     // efectos (disparos)
     if (w.fx && w.fx.t > this.lastFx && w.fx.map === b.data.id) { this.lastFx = w.fx.t; this.showFx(w.fx); }
-    this.updateHud(); UI.refreshOpen(this); UI.refreshRoster(this);
+    this.updateHud(); UI.refreshOpen(this); UI.refreshRoster(this); this.trading?.update(); this.ship?.update();
   }
   syncEnemies() {
     const b = this.board!; if (!b) return;
@@ -305,6 +315,9 @@ export class Game {
     const target = this.actorAt(h, (a) => a.id.startsWith('e:') && !this.isDead(a.id) && (b.isVisible(h) || this.dm));
     // DM: clic izquierdo sobre un enemigo lo selecciona (el clic derecho le da órdenes)
     if (target) return this.dm ? this.selectUnit(target.id, false) : this.aimAt(target.id);
+    // otro recluso: pedirle un trueque
+    const mate = this.actorAt(h, (a) => a.id.startsWith('p:') && a.id !== this.myId() && !this.isDead(a.id));
+    if (mate && !this.dm) return this.trading.request(mate.id.slice(2));
     if (inCombatHere && !this.myTurn() && !this.dm) return this.localLog('> Not your turn.');
     // cadáver (botín)
     const corpse = [...b.actors.values()].find((a) => a.id.startsWith('e:') && a.hex === h && this.isDead(a.id));
@@ -315,7 +328,7 @@ export class Game {
     const ci = b.rectAt(h.wx, h.wy, b.data.containers.map((c) => c.rect), 0.7);
     if (ci >= 0) { const cdef = b.data.containers[ci]; return this.interactWhenAdjacent(h, cdef.rect, () => this.openContainer(cdef.id, cdef.label, LOOT[cdef.loot])); }
     // abordar la nave
-    if (b.data.board && b.rectAt(h.wx, h.wy, [b.data.board.rect], 0.4) >= 0) return this.interactWhenAdjacent(h, b.data.board.rect, () => UI.message(this, 'MLR-7 // BOARDING', 'The airlock cycles. The ship consoles come online.\n\n(Session 0 continues on the five consoles: NAV, HELM, GUN, COMMS, ENG.)'));
+    if (b.data.board && b.rectAt(h.wx, h.wy, [b.data.board.rect], 0.4) >= 0) return this.interactWhenAdjacent(h, b.data.board.rect, () => this.ship.boardClicked());
     if (h.b) return;
     this.moveTo(h);
   }
@@ -429,6 +442,24 @@ export class Game {
     if (c.ap < n) { if (!silent) this.localLog(`> Needs ${n} AP (you have ${c.ap}).`); return false; }
     this.setAP(c.ap - n); this.updateHud(); return true;
   }
+  // ================================================================ DM: herramientas de mesa
+  /** una orden del DM para el jugador uid (la aplica el cliente de ese jugador, que es dueño de su ficha) */
+  dmSend(uid: string, c: Omit<DmCmd, 't'>) { this.net.setWorld(`dmcmd/${uid}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, { ...c, t: Date.now() }); }
+  whisperTo(uid: string, text: string) { if (text.trim()) this.net.setWorld(`whisper/${uid}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, { text: text.trim().slice(0, 300), t: Date.now() }); }
+  applyDmCmd(c: DmCmd) {
+    const b = this.save.body; const name = this.sheet.name;
+    if (c.kind === 'heal' && !b.dead) { b.hp = Math.min(b.maxhp, b.hp + (c.n || 5)); this.net.log(`> The DM patches up ${name} (+${c.n || 5} HP).`); }
+    if (c.kind === 'full' && !b.dead) { b.hp = b.maxhp; b.bleed = 0; b.zones = {}; b.stun = false; this.net.log(`> ${name} is fully restored.`); }
+    if (c.kind === 'revive') { b.dead = false; b.hp = Math.max(b.hp, Math.ceil(b.maxhp / 2)); b.bleed = 0; b.stun = false; b.zones = {}; this.board?.actors.get(this.myId())?.setDead(false); this.net.log(`> ${name} is back on their feet.`); }
+    this.persist(); this.updateHud(); this.inv.refresh();
+  }
+  /** abre las 5 celdas del bloque C desde cualquier mapa */
+  async openAllCells() {
+    const data: MapData = this.board?.data.id === 'blockc' ? this.board.data : await (await fetch(`${import.meta.env.BASE_URL}maps/blockc/map.json`)).json();
+    const ids = Object.keys(data.doors).filter((id) => /^c\d/.test(id));
+    for (const id of ids) { this.net.setWorld(`unlocked/blockc/${id}`, true); this.net.setWorld(`doors/blockc/${id}`, { open: true }); }
+    this.net.log('> Cell block C: all doors slide open.');
+  }
   /** ¿puedo gastar n AP ahora? (fuera de combate siempre; los muertos nunca) */
   canSpend(n: number) { if (this.save.body.dead) return false; const c = this.combat(); return !c || (this.myTurn() && c.ap >= n); }
   /** AP del turno actual. setWorld ya actualiza el mundo local al instante: no se vuelve a restar aquí (antes se restaba dos veces) */
@@ -508,6 +539,11 @@ export class Game {
       this.localLog(`> YOUR TURN. ${c.ap} AP.`);
     }
     if (c.map !== b.data.id) return;   // el control de enemigos solo corre en el tablero del combate
+    // reclusos que llegan al mapa con el combate empezado entran al final del orden
+    if (this.controllerOfEnemies()) {
+      const late = Object.values(this.players).filter((p) => p.map === c.map && !p.dm && !p.dead && !p.aboard && !c.order.includes('p:' + p.uid)).map((p) => 'p:' + p.uid);
+      if (late.length) { this.net.setWorld('combat/order', [...c.order, ...late]); this.net.log(`> ${late.map((id) => this.entity(id).name).join(', ')} join${late.length > 1 ? '' : 's'} the fight.`); }
+    }
     // fin: sin enemigos vivos en el combate
     const alive = c.order.filter((id) => id.startsWith('e:') && !this.isDead(id));
     const playersAlive = c.order.filter((id) => id.startsWith('p:') && !this.isDead(id));

@@ -8,6 +8,7 @@ export interface PlayerState extends Body {
   uid: string; name: string; dm: boolean; map: string;
   q: number; r: number; dir: number; moving: boolean; t: number;
   def: number; ini: number; ap: number; weapon: string; atk: number; sheet?: Sheet; dr?: Record<string, number>;
+  /** a bordo del puente de la MLR-7 */ aboard?: boolean;
 }
 export interface LogEntry { text: string; t: number; secret?: boolean; local?: boolean; dice?: { d: number; mod: number; vs?: number; who: string; crit?: string } }
 export interface EnemyState extends Body { id: string; kind: string; map: string; q: number; r: number; dir: number; ammo: number; loot?: ItemInst[]; anim?: string; animT?: number }
@@ -24,6 +25,34 @@ export interface World {
   dmg?: Record<string, Record<string, DmgEvent>>;
   spawned?: Record<string, boolean>;
   unlocked?: Record<string, Record<string, boolean>>;
+  /** órdenes del DM para un jugador (curar, revivir): un evento por clave */
+  dmcmd?: Record<string, Record<string, DmCmd>>;
+  /** mensajes privados del DM: un evento por clave */
+  whisper?: Record<string, Record<string, { text: string; t: number }>>;
+  trades?: Record<string, Trade>;
+  challenge?: Challenge | null;
+  ship?: ShipState | null;
+}
+export interface DmCmd { kind: 'heal' | 'full' | 'revive'; n?: number; t: number }
+/** trueque entre dos reclusos: cada lado ofrece copias de sus objetos; al estar ambos READY cada cliente aplica su lado */
+export interface Trade {
+  id: string; a: string; b: string; an: string; bn: string; map: string;
+  /** ask: esperando respuesta · open: armando ofertas · check: cada lado verifica que puede cumplir · apply: cada lado aplica el suyo · cancel */
+  state: 'ask' | 'open' | 'check' | 'apply' | 'cancel';
+  offerA?: ItemInst[]; offerB?: ItemInst[]; readyA?: boolean; readyB?: boolean; okA?: boolean; okB?: boolean; doneA?: boolean; doneB?: boolean;
+  t: number; reason?: string;
+}
+export interface Challenge { active: boolean; succ: number; fail: number; done: boolean; tasks?: Record<string, boolean>; last?: string }
+export type Station = 'eng' | 'comms' | 'helm' | 'gun' | 'nav';
+export interface ShipState {
+  phase: 'dock' | 'chase' | 'jump' | 'jumping' | 'cryo';
+  round: number; step: number; charges: number; adv: number; damaged?: boolean;
+  mlr: { hull: number; max: number; shields: number }; foe: { hull: number; max: number; shields: number };
+  mods: { def: number; jam: number; scan: number; S: number; E: number; W: number; gun: number; dbl: boolean };
+  stations?: Partial<Record<Station, string>>;
+  res?: Partial<Record<Station, string>>;
+  cfg: { corr: number; sec: number; dest: string; dist: string; echo: string; glitch: boolean };
+  t?: number;
 }
 export const emptyWorld = (): World => ({ doors: {}, containers: {}, enemies: {}, combat: null });
 
