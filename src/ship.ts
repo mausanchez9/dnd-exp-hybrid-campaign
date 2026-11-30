@@ -25,7 +25,7 @@ export const STATIONS: { id: Station; name: string; file: string; skill: string 
 const STEPS: (Station | 'enemy')[] = ['eng', 'comms', 'helm', 'gun', 'nav', 'enemy'];
 const MLR = { hull: 30, shields: 6, def: 12 }, FOE = { hull: 40, shields: 8, def: 13, atk: 5, missile: 6 };
 export const JUMP_CHARGES = 4;
-export const BRIDGE_ART = 'bridge_a_iso.png';
+export const BRIDGE_ART = 'bridge_a_room.png';
 
 const noMods = () => ({ def: 0, jam: 0, scan: 0, S: 0, E: 0, W: 0, gun: 0, dbl: false });
 export const newShip = (adv = 0): ShipState => ({
@@ -42,7 +42,8 @@ export class Ship {
     const stage = document.getElementById('stage')!;
     this.bridge = mk('bridge', stage); this.chal = mk('challenge', stage); this.fx = mk('jumpfx', stage);
     // fondo del puente: propuesta A (isométrica). Las otras: bridge_b_cockpit.png, bridge_c_schematic.png
-    this.bridge.style.backgroundImage = `url(${BASE}ui/${BRIDGE_ART})`;
+    // capas: estrellas (fondo) · la Custodia · la sala con ventanales transparentes · paneles
+    this.bridge.style.backgroundImage = `url(${BASE}ui/bridge_a_stars.png)`;
     this.bridge.addEventListener('click', (e) => this.onBridgeClick(e.target as HTMLElement));
     this.chal.addEventListener('click', (e) => this.onChalClick(e.target as HTMLElement));
     for (const el of [this.bridge, this.chal]) el.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -153,7 +154,10 @@ export class Ship {
       <button class="key cfg">SETTINGS</button><button class="key reset">RESET SHIP</button><button class="key close">CLOSE</button></div>`
       : `<div class="dmrow">${s.phase === 'dock' && g.save.aboard ? '<button class="key off">DISEMBARK</button>' : ''}</div>`;
     this.bridge.className = '';
-    this.bridge.innerHTML = `<div class="plate">MLR-7 // BRIDGE<span>${stepName}</span></div>
+    // la fragata por el ventanal: aparece en la persecución y se acerca con cada ronda (y con su ventaja)
+    const near = s.phase === 'dock' ? 0 : Math.min(1.0, 0.42 + 0.1 * (Math.max(1, s.round) + (s.adv || 0)));
+    const foeImg = s.phase === 'dock' ? '' : `<img class="custodia${chase && step === 'enemy' ? ' firing' : ''}${s.phase !== 'chase' ? ' far' : ''}" src="${BASE}ui/custodia.png" style="--k:${near.toFixed(2)}">`;
+    this.bridge.innerHTML = `<div class="scene">${foeImg}<img class="room" src="${BASE}ui/${BRIDGE_ART}"></div><div class="plate">MLR-7 // BRIDGE<span>${stepName}</span></div>
       <div class="status">
         <div class="scr ship"><h5>MLR-7</h5><p>HULL ${s.mlr.hull}/${s.mlr.max}${s.damaged ? ' <b class="bad">BREACHED</b>' : ''}</p>${bar(s.mlr.hull, s.mlr.max)}<p class="dim">SHIELDS ${s.mlr.shields}/${MLR.shields} · DEF ${MLR.def}${s.mods.def + s.mods.E ? ` +${s.mods.def + s.mods.E}` : ''}</p></div>
         <div class="scr jumpc"><h5>JUMP DRIVE</h5><div class="charges">${charges}</div><p class="dim">${s.charges}/${JUMP_CHARGES} CHARGES${s.adv ? ` · HEAD START ${s.adv}` : ''}</p></div>

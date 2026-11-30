@@ -242,3 +242,13 @@ body { display: flex; align-items: center; justify-content: center; }
 #panels .gi { width: 100%; background: #071215; border: 1px solid #1f6b76; color: #d5eef2; font: 14px 'VT323'; margin-bottom: 4px; }
 #panels .gq { width: 48px; background: #071215; border: 1px solid #1f6b76; color: #d5eef2; font: 14px 'VT323'; }
 #panels .gd { min-height: 24px; }
+
+/* puente: capas de escena (estrellas de fondo, Custodia, sala) */
+#bridge .scene { position: absolute; inset: 0; pointer-events: none; z-index: -1; overflow: hidden; }
+#bridge { isolation: isolate; }
+#bridge .scene .room { position: absolute; left: 0; top: 0; width: 640px; height: 310px; image-rendering: pixelated; }
+#bridge .custodia { position: absolute; left: 548px; top: 140px; filter: brightness(1.4) drop-shadow(0 0 2px rgba(255,120,60,.55)); transform: translate(-50%, -50%) scale(var(--k)); transform-origin: 50% 50%; image-rendering: pixelated;
+  transition: transform 1.6s ease-out; animation: foebob 6s ease-in-out infinite alternate; }
+#bridge .custodia.far { transform: translate(-50%, -50%) scale(calc(var(--k) * 0.7)); opacity: .85; }
+#bridge .custodia.firing { filter: brightness(1.7) drop-shadow(0 0 7px #ff7a3a); }
+@keyframes foebob { from { margin-top: -2px; } to { margin-top: 3px; } }
