@@ -151,9 +151,9 @@ export class Ship {
     this.bridge.className = '';
     this.bridge.innerHTML = `<div class="plate">MLR-7 // BRIDGE<span>${stepName}</span></div>
       <div class="status">
-        <div class="scr ship"><h5>MLR-7</h5><p>HULL ${s.mlr.hull}/${s.mlr.max}${s.damaged ? ' <b class="bad">BREACHED</b>' : ''}</p>${bar(s.mlr.hull, s.mlr.max)}<p class="dim">SHIELDS ${s.mlr.shields}${s.mods.S ? ` +${s.mods.S}` : ''} · DEF ${MLR.def}${s.mods.def + s.mods.E ? ` +${s.mods.def + s.mods.E}` : ''}</p></div>
+        <div class="scr ship"><h5>MLR-7</h5><p>HULL ${s.mlr.hull}/${s.mlr.max}${s.damaged ? ' <b class="bad">BREACHED</b>' : ''}</p>${bar(s.mlr.hull, s.mlr.max)}<p class="dim">SHIELDS ${s.mlr.shields}/${MLR.shields} · DEF ${MLR.def}${s.mods.def + s.mods.E ? ` +${s.mods.def + s.mods.E}` : ''}</p></div>
         <div class="scr jumpc"><h5>JUMP DRIVE</h5><div class="charges">${charges}</div><p class="dim">${s.charges}/${JUMP_CHARGES} CHARGES${s.adv ? ` · HEAD START ${s.adv}` : ''}</p></div>
-        <div class="scr foe"><h5>FN CUSTODIA</h5>${s.phase === 'dock' ? '<p class="dim">NO CONTACT</p>' : `<p>HULL ${s.foe.hull}/${s.foe.max}</p>${bar(s.foe.hull, s.foe.max, 'red')}<p class="dim">SHIELDS ${s.foe.shields} · DEF ${FOE.def}</p>`}</div>
+        <div class="scr foe"><h5>FN CUSTODIA</h5>${s.phase === 'dock' ? '<p class="dim">NO CONTACT</p>' : `<p>HULL ${s.foe.hull}/${s.foe.max}</p>${bar(s.foe.hull, s.foe.max, 'red')}<p class="dim">SHIELDS ${s.foe.shields}/${FOE.shields} · DEF ${FOE.def}</p>`}</div>
       </div>
       <div class="stations">${cards}</div>${dm}`;
   }
@@ -194,7 +194,7 @@ export class Ship {
   /** tiradas sin consola (si alguien no puede jugarla, tira el dado normal) */
   rollInstead(kind: string) {
     const s = this.s, m = { ...s.mods };
-    if (kind === 'split') { m.S = 2; m.E = 2; m.W = 2; this.set('mods', m); this.result('eng', 'SHIELDS +2 · ENGINES +2 · WEAPONS +2'); return this.advance(); }
+    if (kind === 'split') { m.S = 2; m.E = 2; m.W = 2; this.set('mods', m); this.recharge(2); this.result('eng', 'SHIELDS +2 · ENGINES +2 · WEAPONS +2'); return this.advance(); }
     if (kind === 'jam' || kind === 'scan') {
       const ok = this.g.skillRoll('HACKING', 14, kind === 'jam' ? 'jams the frigate' : 'scans for a weak point');
       if (ok) { if (kind === 'jam') m.jam = 2; else m.scan = 2; this.set('mods', m); }
@@ -216,9 +216,9 @@ export class Ship {
   private fire(consoleMod: number, dbl: boolean) {
     const s = this.s; const r = this.roll('GUNNERY', s.mods.W + consoleMod + s.mods.scan, FOE.def, 'fires the mining cannon');
     if (r.ok) {
-      let dmg = rollDice('2d6').total * (dbl || r.d === 20 ? 2 : 1); dmg = Math.max(0, dmg - s.foe.shields);
-      this.set('foe/hull', Math.max(0, s.foe.hull - dmg)); this.result('gun', dmg ? `HIT · ${dmg} DMG` : 'HIT · SHIELDS HOLD');
-      this.g.net.log(dmg ? `> The FN CUSTODIA takes ${dmg} hull damage.` : '> The shot splashes off the frigate’s shields.');
+      const raw = rollDice('2d6').total * (dbl || r.d === 20 ? 2 : 1); const sh0 = s.foe.shields, h0 = s.foe.hull; const { sh, hull } = absorb(raw, sh0, h0);
+      this.set('foe/shields', sh); this.set('foe/hull', hull); this.result('gun', `HIT · ${raw} DMG`);
+      this.g.net.log(`> The FN CUSTODIA takes ${raw}: shields ${sh0}→${sh}, hull ${h0}→${hull}.`);
     } else this.result('gun', 'MISS');
     this.advance();
   }
@@ -239,12 +239,14 @@ export class Ship {
     const hit = d === 20 || (d !== 1 && d + atk >= def);
     this.g.net.log({ text: `> FN CUSTODIA ${what}: d20 ${d} +${atk} = ${d + atk} vs ${def} → ${hit ? 'HIT' : 'MISS'}`, dice: { d, mod: atk, vs: def, who: 'FN CUSTODIA', crit: d === 20 ? 'crit' : d === 1 ? 'fumble' : hit ? 'hit' : 'miss' } });
     if (!hit) return;
-    const raw = rollDice(missile ? '3d6' : '2d6').total * (d === 20 ? 2 : 1); const dmg = Math.max(0, raw - (s.mlr.shields + s.mods.S));
-    this.damage(dmg, dmg ? `${missile ? 'Missile' : 'Cannon'} impact: ${dmg} hull damage.` : 'The shields soak the hit.');
+    const raw = rollDice(missile ? '3d6' : '2d6').total * (d === 20 ? 2 : 1); const sh0 = s.mlr.shields, h0 = s.mlr.hull; const { sh, hull } = absorb(raw, sh0, h0);
+    this.set('mlr/shields', sh); this.damage(h0 - hull, `${missile ? 'Missile' : 'Cannon'} impact (${raw}): shields ${sh0}→${sh}${hull < h0 ? `, hull ${h0}→${hull}` : ''}.`);
   }
+  /** la energía a escudos recarga la reserva (sin pasar del máximo) */
+  private recharge(n: number) { const s = this.s; if (!n) return; const sh0 = s.mlr.shields, sh = Math.min(MLR.shields, sh0 + n); if (sh !== sh0) { this.set('mlr/shields', sh); this.g.net.log(`> Shields recharge: ${sh0}→${sh}.`); } }
   private damage(n: number, msg: string) {
-    const s = this.s; const hull = Math.max(0, s.mlr.hull - n); this.set('mlr/hull', hull); this.g.net.log(`> ${msg}`);
-    if (hull <= 0 && !s.damaged) { this.set('damaged', true); this.g.net.log('> HULL BREACH. The MLR-7 limps on — it will start the next session damaged.'); }
+    const s = this.s; const dmg0 = !!s.damaged; const hull = Math.max(0, s.mlr.hull - n); this.set('mlr/hull', hull); this.g.net.log(`> ${msg}`);
+    if (hull <= 0 && !dmg0) { this.set('damaged', true); this.g.net.log('> HULL BREACH. The MLR-7 limps on — it will start the next session damaged.'); }
   }
 
   // ================================================================ consolas
@@ -276,7 +278,7 @@ export class Ship {
     const t = (m.title || '').toUpperCase(), d = m.desc || ''; const mods = { ...s.mods };
     if (st === 'eng') {
       const r = d.match(/SHIELDS \+(\d+) · ENGINES \+(\d+) · WEAPONS \+(\d+)/); if (r) { mods.S = +r[1]; mods.E = +r[2]; mods.W = +r[3]; }
-      this.set('mods', mods); this.result('eng', r ? `S+${mods.S} E+${mods.E} W+${mods.W}` : t); this.advance();
+      this.set('mods', mods); this.recharge(mods.S); this.result('eng', r ? `S+${mods.S} E+${mods.E} W+${mods.W}` : t); this.advance();
     } else if (st === 'comms') {
       const v = t.startsWith('CRITICAL') ? 4 : t.includes('LOCKED') ? 2 : 0;
       if (t.includes('JAM')) mods.jam = v; else mods.scan = v; this.set('mods', mods);
@@ -325,3 +327,6 @@ export class Ship {
 }
 
 function mk(id: string, parent: HTMLElement) { const el = document.createElement('div'); el.id = id; el.className = 'hidden'; parent.appendChild(el); return el; }
+
+/** los escudos son una reserva: absorben el daño hasta agotarse y el resto va al casco (decisión del DM, 30 nov) */
+export function absorb(dmg: number, shields: number, hull: number) { const a = Math.min(shields, dmg); return { sh: shields - a, hull: Math.max(0, hull - (dmg - a)) }; }
