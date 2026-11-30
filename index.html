@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NOX PERPETUA</title>
+</head>
+<body>
+  <div id="stage">
+    <div id="game"></div>
+    <div id="log"></div>
+    <div id="hotspots"></div>
+    <div id="labels"></div>
+  </div>
+  <div id="login" class="crt-overlay hidden">
+    <div class="panel">
+      <div class="plate">NOX PERPETUA // CAMPAIGN ACCESS</div>
+      <div class="screen">
+        <label>CALLSIGN<input id="f-name" maxlength="16" autocomplete="off" /></label>
+        <label>CAMPAIGN CODE<input id="f-code" maxlength="32" autocomplete="off" /></label>
+        <label class="dm-row"><input type="checkbox" id="f-isdm" /> DM ACCESS</label>
+        <label id="dm-pass" class="hidden">DM PASSWORD<input id="f-pass" type="password" maxlength="64" /></label>
+        <div id="f-msg" class="msg"></div>
+      </div>
+      <button id="f-go" class="key">CONNECT</button>
+      <div class="foot" id="f-mode"></div>
+    </div>
+  </div>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

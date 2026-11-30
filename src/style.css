@@ -1,0 +1,42 @@
+@font-face { font-family: 'Silkscreen'; src: url('./fonts/silkscreen.woff') format('woff'); font-weight: 400; }
+@font-face { font-family: 'Silkscreen'; src: url('./fonts/silkscreen-bold.woff') format('woff'); font-weight: 700; }
+@font-face { font-family: 'VT323'; src: url('./fonts/vt323.woff') format('woff'); }
+
+html, body { margin: 0; height: 100%; background: #050607; overflow: hidden; }
+body { display: flex; align-items: center; justify-content: center; }
+
+/* todo el juego vive en 640x410 px nativos y se escala por un entero */
+#stage { position: relative; width: 640px; height: 410px; transform: scale(var(--s, 2)); transform-origin: center center;
+  image-rendering: pixelated; -webkit-font-smoothing: none; font-smooth: never; }
+#game canvas { display: block; image-rendering: pixelated; }
+#log { position: absolute; left: 17px; top: 326px; width: 192px; height: 74px; overflow: hidden;
+  font: 13px/12px 'VT323', monospace; color: #8fe6f0; text-shadow: 0 0 2px rgba(67,183,199,.6); white-space: pre; }
+#log .old { color: #4f9aa6; }
+#hotspots div { position: absolute; cursor: pointer; }
+#hotspots div:active { background: rgba(0,0,0,.18); }
+#labels { position: absolute; inset: 0 0 100px 0; pointer-events: none; }
+#labels .name { position: absolute; transform: translate(-50%, -100%); font: 8px 'Silkscreen'; color: #d5eef2; white-space: nowrap;
+  text-shadow: 1px 0 #060809, -1px 0 #060809, 0 1px #060809, 0 -1px #060809; }
+#labels .name.me { color: #8fd3dc; }
+#labels .name.dm { color: #ffdb73; }
+
+/* pantalla de acceso */
+.hidden { display: none !important; }
+.crt-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(3,5,6,.86); }
+.panel { width: 300px; padding: 12px; background: linear-gradient(#3a4446, #262e31); border-radius: 8px;
+  box-shadow: inset 0 2px 0 #5b6466, inset 0 -3px 0 #15191b, 0 6px 18px #000; font: 8px 'Silkscreen'; color: #aca48d; }
+.plate { font-weight: 700; letter-spacing: 1px; margin-bottom: 8px; color: #b9b199; text-shadow: 0 1px #111; }
+.screen { background: #04090b; border-radius: 6px; padding: 10px; box-shadow: inset 0 0 0 2px #0b1214, inset 0 0 18px rgba(67,183,199,.12);
+  color: #8fd3dc; display: flex; flex-direction: column; gap: 8px;
+  background-image: repeating-linear-gradient(0deg, rgba(0,0,0,.35) 0 1px, transparent 1px 2px); }
+.screen label { display: flex; flex-direction: column; gap: 3px; font: 8px 'Silkscreen'; }
+.screen input[type=text], .screen input:not([type]), .screen input[type=password] {
+  background: #071215; border: 1px solid #1f6b76; color: #d5eef2; font: 13px 'VT323'; padding: 2px 4px; outline: none; }
+.screen input:focus { border-color: #43b7c7; box-shadow: 0 0 4px rgba(67,183,199,.5); }
+.dm-row { flex-direction: row !important; align-items: center; gap: 6px !important; color: #ffdb73; }
+.msg { min-height: 12px; color: #ff7a0d; font: 13px 'VT323'; }
+.key { margin-top: 10px; width: 100%; height: 26px; font: 700 8px 'Silkscreen'; letter-spacing: 1px; color: #b9b199; cursor: pointer;
+  background: linear-gradient(#22272a, #15191b); border: 0; border-radius: 4px;
+  box-shadow: inset 0 1px 0 #3b4346, 0 2px 0 #0a0c0d, 0 0 0 2px #101315; }
+.key:active { transform: translateY(1px); box-shadow: inset 0 1px 0 #2b3236, 0 1px 0 #0a0c0d, 0 0 0 2px #101315; }
+.foot { margin-top: 6px; color: #6d7774; text-align: center; }
