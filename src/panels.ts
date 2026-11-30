@@ -1,7 +1,7 @@
 // Paneles de hardware (DOM): menú/DM, habilidades, ficha, mapa, apuntar, dados, avisos, tooltip.
 import type { Game } from './game';
 import type { Hex } from './hex';
-import { ITEMS, SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, LOOKS, bon, enemyTag, parseSheet, type Zone } from './data';
+import { ITEMS, lookForName, SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, LOOKS, bon, enemyTag, parseSheet, type Zone } from './data';
 import { emptyWorld } from './net';
 import { sfx, sound } from './sfx';
 
@@ -99,10 +99,10 @@ export function charPanel(g: Game) {
     <div class="looks">${LOOKS.map((l) => `<button class="look${(g.save.look || 'inmate') === l.id ? ' on' : ''}" data-look="${l.id}" title="${l.label}"><i style="background-image:url(${import.meta.env.BASE_URL}sprites/${l.id}_idle.png)"></i><small>${l.label}</small></button>`).join('')}</div>
     <details><summary>IMPORT INMATE FILE</summary><textarea class="imp" rows="4" placeholder="Paste the text from the Inmate Registry (Copiar)"></textarea><button class="key doimp">IMPORT</button><span class="msg"></span></details>`);
   el.querySelectorAll('[data-look]').forEach((b) => b.addEventListener('click', async () => { await g.setLook((b as HTMLElement).dataset.look!); charPanel(g); }));
-  el.querySelector('.doimp')!.addEventListener('click', () => {
+  el.querySelector('.doimp')!.addEventListener('click', async () => {
     const t = (el.querySelector('.imp') as HTMLTextAreaElement).value; const sh = parseSheet(t, g.sheet.name);
     if (!sh) { (el.querySelector('.msg') as HTMLElement).textContent = 'NOT AN INMATE FILE'; return; }
-    g.save.sheet = sh; g.save.body.maxhp = sh.hp; g.save.body.hp = Math.min(g.save.body.hp, sh.hp) || sh.hp; g.persist(); g.grantBackground(); g.updateHud(); g.inv.refresh(); charPanel(g);
+    g.save.sheet = sh; g.save.body.maxhp = sh.hp; g.save.body.hp = Math.min(g.save.body.hp, sh.hp) || sh.hp; g.persist(); g.grantBackground(); { const lk = lookForName(sh.name); if (lk) await g.setLook(lk); } g.updateHud(); g.inv.refresh(); charPanel(g);
   });
 }
 

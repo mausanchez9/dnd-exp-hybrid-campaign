@@ -180,11 +180,17 @@ export const ENEMIES: Record<string, EnemyDef> = {
 export function enemyTag(id: string) { const m = id.match(/^([a-z_]+?)(\d+)$/i); return m ? m[1][0].toUpperCase() + m[2] : id.toUpperCase().slice(0, 5); }
 
 /** aspectos de recluso (sprites en public/sprites/<id>.json). Cuando lleguen las referencias de cada jugador, sus sprites se agregan aquí */
-export const LOOKS: { id: string; label: string }[] = [
+export const LOOKS: { id: string; label: string; match?: string[] }[] = [
   { id: 'inmate', label: 'STANDARD' },
   { id: 'inmate-m-light', label: 'M · LIGHT' }, { id: 'inmate-m-medium', label: 'M · MEDIUM' },
   { id: 'inmate-f-medium', label: 'F · MEDIUM' }, { id: 'inmate-f-dark', label: 'F · DARK' },
+  // personajes de los jugadores (06-arte/personajes-propuestas.png); match: se elige solo al importar una ficha con ese nombre
+  { id: 'pc-theo', label: 'THEO FINCH', match: ['THEO FINCH'] },
+  { id: 'pc-mobius', label: 'DR. MÖBIUS', match: ['MÖBIUS', 'MOBIUS'] },
+  { id: 'pc-mikel', label: 'MIKEL OTXOA', match: ['MIKEL OTXOA', 'OTXOA'] },
 ];
+/** aspecto que corresponde a un nombre de ficha, si hay uno hecho para ese personaje */
+export const lookForName = (name: string) => { const n = name.toUpperCase(); return LOOKS.find((l) => l.match?.some((m) => n.includes(m)))?.id; };
 
 /** puños: sin arma */
 export const FISTS: WeaponDef = { dmg: '1d4', ap: 3, range: 1, mag: 0, skill: 'MELEE' };
