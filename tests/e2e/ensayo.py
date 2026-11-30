@@ -7,12 +7,12 @@ def check(c,m):
     print(('  ok  ' if c else '  FAIL ')+m, flush=True)
     if not c: fails.append(m)
 NAMES=['OKAFOR','VEGA','IKEDA','MORROW','SAAVEDRA']
-ACT="""() => { const g=window.nox; if(!g.myTurn()) return 'wait'; const c=g.combat(); const m=g.hexOf(g.myId());
+ACT="""() => { const g=window.nox; if(!g.myTurn()) return 'wait'; const c=g.combat(); const ap=g.apOf(g.myId()); const m=g.hexOf(g.myId());
   const hd=(a,b)=>(Math.abs(a.q-b.q)+Math.abs(a.r-b.r)+Math.abs(a.q+a.r-b.q-b.r))/2;
-  const tg=Object.values(g.world.enemies).filter(e=>!e.dead&&e.map===g.board.data.id).map(e=>({e,h:g.board.map.get(e.q,e.r)})).sort((x,y)=>hd(m,x.h)-hd(m,y.h))[0];
+  const tg=Object.values(g.world.enemies).filter(e=>!e.dead&&!e.surrendered&&e.map===g.board.data.id).map(e=>({e,h:g.board.map.get(e.q,e.r)})).sort((x,y)=>hd(m,x.h)-hd(m,y.h))[0];
   if(!tg){ g.endTurn(); return 'none'; } const A=g.entity(g.myId()); const d=hd(m,tg.h);
-  if(d<=A.weapon.range && c.ap>=A.weapon.ap && g.board.los(m.wx,m.wy,tg.h.wx,tg.h.wy)){ g.resolveAttack(g.myId(),'e:'+tg.e.id,null); return 'attack'; }
-  const me=g.board.actors.get(g.myId()); if(c.ap>0 && !me.moving && d>1){ const before=c.ap; g.moveTo(tg.h); return before===g.combat().ap && !me.moving ? (g.endTurn(),'stuck') : 'move'; }
+  if(d<=A.weapon.range && ap>=A.weapon.ap && g.board.los(m.wx,m.wy,tg.h.wx,tg.h.wy)){ g.resolveAttack(g.myId(),'e:'+tg.e.id,null); return 'attack'; }
+  const me=g.board.actors.get(g.myId()); if(ap>0 && !me.moving && d>1){ const before=ap; g.moveTo(tg.h); return before===g.apOf(g.myId()) && !me.moving ? (g.endTurn(),'stuck') : 'move'; }
   if(me.moving) return 'moving'; g.endTurn(); return 'end'; }"""
 async def same_world(pages, path, label):
     vals=[json.dumps(await pg.evaluate(f"() => {{ const w=window.nox.world; return {path} }}"), sort_keys=True) for pg in pages]
@@ -46,12 +46,11 @@ async def main():
         check(len([o for o in order if o.startswith('p:')])==5, f'los 5 reclusos están en el orden ({len(order)} en total)')
         rounds=0; brann=False
         for it in range(400):
-            c=await dm.evaluate("() => { const c=window.nox.combat(); return c ? [c.round, c.order[c.turn]] : null }")
+            c=await dm.evaluate("() => { const c=window.nox.combat(); return c ? [c.round, window.nox.curId(c)] : null }")
             if not c: break
             rounds=c[0]; brann|= c[1]=='e:brann'
-            if c[1].startswith('p:'):
-                pg=P[uids.index(c[1][2:])] if c[1][2:] in uids else None
-                if pg: await pg.evaluate(ACT)
+            if c[1]=='TEAM':
+                for pg in P: await pg.evaluate(ACT)
             await dm.wait_for_timeout(350)
         check(await dm.evaluate("() => !window.nox.combat()"), f'el combate termina (ronda {rounds}{", Brann actuó" if brann else ""})')
         dead=[await pg.evaluate("() => window.nox.save.body.dead") for pg in P]
@@ -83,23 +82,26 @@ async def main():
         sts=['eng','comms','helm','gun','nav']
         for pg,st in zip(P,sts): await pg.evaluate(f"() => window.nox.net.setWorld('ship/stations/{st}', window.nox.net.uid)")
         await dm.evaluate("() => { window.nox.ship.toggleBridge(true); window.nox.ship.startChase(); }"); await dm.wait_for_timeout(500)
-        # --- persecución: cada estación tira sin consola en su turno; el DM dispara
-        for it in range(200):
-            s=await dm.evaluate("() => { const s=window.nox.world.ship; return [s.phase, s.round, s.step, s.charges] }")
+        # --- persecución: todas las estaciones planean a la vez; al estar todas listas se resuelve sola
+        for it in range(60):
+            s=await dm.evaluate("() => { const s=window.nox.world.ship; return [s.phase, s.round, s.charges, s.broken||{}] }")
             if s[0]!='chase': break
-            step=['eng','comms','helm','gun','nav','enemy'][s[2]]
-            if step=='enemy': await dm.evaluate("() => window.nox.ship.enemyFire()")
-            else:
-                pg=P[sts.index(step)]; r={'eng':'split','comms':'jam'}.get(step,step)
+            for pg,st in zip(P,sts):
+                if st=='helm': await pg.evaluate("() => window.nox.ship.pickRoute('rad')")
+                r={'eng':'split','comms':'jam'}.get(st,st)
+                if st=='eng' and s[3]: r='fix-'+[k for k,v in s[3].items() if v][0]
                 await pg.evaluate(f"() => window.nox.ship.rollInstead('{r}')")
-            await dm.wait_for_timeout(250)
+            await dm.wait_for_timeout(900)
         s=await dm.evaluate("() => window.nox.world.ship")
         print(f"   persecución: {s['round']} rondas · MLR-7 casco {s['mlr']['hull']}/30 escudos {s['mlr']['shields']} · fragata {s['foe']['hull']}/40 · cargas {s['charges']}")
         check(s['phase']=='jump', 'la persecución termina con el salto cargado')
         await same_world(ALL, "w.ship", 'estado de la nave')
         nav=P[4]
-        await nav.evaluate("() => window.nox.ship.openConsole('nav')"); await nav.wait_for_timeout(1500)
-        await nav.evaluate("() => window.postMessage({nox:'jump'},'*')"); await dm.wait_for_timeout(7500)
+        await P[0].evaluate("() => { window.nox.ship.togglePurge('food'); window.nox.ship.togglePurge('cryo2'); }")
+        await nav.evaluate("() => window.nox.net.setWorld('ship/jump', {dest:'proxima'})"); await dm.wait_for_timeout(300)
+        await nav.evaluate("() => window.nox.ship.plotJump()"); await dm.wait_for_timeout(7500)
+        oc=await dm.evaluate("() => window.nox.world.outcome")
+        check(oc and oc['dest']=='PROXIMA CENTAURI' and len(oc['purge'])==2, f'el resultado del salto queda guardado para la sesión 1: {oc and oc["state"]}')
         cr=[('CRYOSLEEP' in await pg.evaluate("() => document.getElementById('jumpfx').innerText")) for pg in ALL]
         check(all(cr), f'los 6 terminan en criosueño {cr}')
         errs2=[e for e in errs if '404' not in e]

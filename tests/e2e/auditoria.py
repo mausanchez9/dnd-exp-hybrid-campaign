@@ -43,11 +43,11 @@ async def main():
         await dm.evaluate("() => window.nox.startCombat('test')"); await dm.wait_for_timeout(300)
         await dm.evaluate("() => window.nox.net.setWorld('combat/ai', false)")
         # turno de A forzado
-        await dm.evaluate(f"() => {{ const g=window.nox, c=g.combat(); g.net.setWorld('combat', {{...c, turn: c.order.indexOf('p:{ua}'), ap: 7}}); }}"); await a.wait_for_timeout(500)
+        await dm.evaluate(f"() => {{ const g=window.nox, c=g.combat(); g.net.setWorld('combat', {{...c, phase:'team', pap: {{'p:{ua}': 7, 'p:{uc}': 7}}, done: {{'p:{uc}': true}}, deadline: Date.now()+600000}}); }}"); await a.wait_for_timeout(500)
         free=await a.evaluate("() => { const g=window.nox,m=g.hexOf(g.myId()); const n=g.board.map.neighbors(m).filter(x=>!g.occupied(g.myId()).has(x.q+','+x.r)); return [n[0].q,n[0].r] }")
         await a.evaluate(f"() => window.nox.moveTo(window.nox.board.map.get({free[0]},{free[1]}))"); await a.wait_for_timeout(1200)
-        check(await a.evaluate("() => window.nox.combat().ap")==6, f'caminar 1 casilla gasta 1 AP: {await a.evaluate("() => window.nox.combat().ap")}')
-        check(await c.evaluate("() => window.nox.combat().ap")==6, 'los demás ven los mismos AP')
+        check(await a.evaluate(f"() => window.nox.combat().pap['p:{ua}']")==6, f'caminar 1 casilla gasta 1 AP: {await a.evaluate(f"() => window.nox.combat().pap['p:{ua}']")}')
+        check(await c.evaluate(f"() => window.nox.combat().pap['p:{ua}']")==6, 'los demás ven los mismos AP')
         # C (no es su turno) intenta usar algo: no gasta ni cambia
         await c.evaluate("() => { const g=window.nox; g.save.inv.pockets.push({uid:'tst1',id:'stim',x:0,y:0,rot:false,uses:1}); g.persist(); }")
         hp0=await c.evaluate("() => window.nox.save.body.hp")
@@ -70,7 +70,7 @@ async def main():
         check(await c.evaluate("() => window.nox.save.body.hp")==hpc-3, f'un golpe remoto resta una sola vez ({hpc} → {await c.evaluate("() => window.nox.save.body.hp")})')
         check(await dm.evaluate(f"() => Object.keys((window.nox.world.dmg||{{}})['{uc}']||{{}}).length")==0, 'el evento de daño se consume')
         # Brann: llega en la ronda 4 y entra al orden de turnos
-        await dm.evaluate("() => { const g=window.nox,c=g.combat(); g.net.setWorld('combat', {...c, round: 3, turn: c.order.length-1}); }"); await dm.wait_for_timeout(300)
+        await dm.evaluate("() => { const g=window.nox,c=g.combat(); g.net.setWorld('combat', {...c, phase:'enemy', round: 3, turn: c.order.length-1}); }"); await dm.wait_for_timeout(300)
         await dm.evaluate("() => window.nox.endTurn()"); await dm.wait_for_timeout(500)
         order=await a.evaluate("() => window.nox.combat().order")
         check('e:brann' in order, f'Brann entra al orden de turnos: {order}')

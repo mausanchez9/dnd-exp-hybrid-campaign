@@ -60,9 +60,9 @@ async def main():
         # recorrer turnos: en el turno de un enemigo el DM lo tiene seleccionado; con otra unidad, aviso
         acted=False; wrong=False
         for _ in range(12):
-            cur=await dm.evaluate("() => { const c=window.nox.combat(); return c ? c.order[c.turn] : null }")
+            cur=await dm.evaluate("() => { const c=window.nox.combat(); return c ? window.nox.curId(c) : null }")
             if not cur: break
-            if cur.startswith('p:'):
+            if cur=='TEAM':
                 await a.wait_for_timeout(300); await a.evaluate("() => window.nox.myTurn() && window.nox.endTurn()"); await a.wait_for_timeout(700); continue
             await dm.wait_for_timeout(600)
             check(await dm.evaluate("() => window.nox.sel")==cur, f'al llegar el turno de {cur} queda seleccionado')

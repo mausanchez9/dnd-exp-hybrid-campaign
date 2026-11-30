@@ -1,7 +1,8 @@
 // Sesión 0, escenas 2 a 4: desafío del hangar, puente de la MLR-7 con sus 5 consolas, persecución de la FN CUSTODIA y el salto.
-// Reglas: 03-sesiones/sesion-0.md y 02-reglas/03-nave-y-minijuegos.md (orden de ronda: ING → COMMS → PILOTO → ARTILLERO → NAV → ENEMIGO).
+// Reglas: 03-sesiones/sesion-0.md y 02-reglas/03-nave-y-minijuegos.md. Cada ronda: todas las estaciones planean a la vez (60 s),
+// luego se resuelve en cascada: ING/COMMS/TIMÓN → ARTILLERÍA → NAV → la fragata.
 import type { Game } from './game';
-import type { Challenge, ShipState, Station } from './net';
+import type { Challenge, PlanEntry, ShipState, Station } from './net';
 import { bon, rollDice, type Attr } from './data';
 import { SKILL_ATTR } from './panels';
 import { sfx } from './sfx';
@@ -15,6 +16,20 @@ export const TASKS = [
   { id: 'clamps', name: 'RELEASE THE CLAMPS', skills: ['ATHLETICS', 'PILOTING'], dc: 13 },
   { id: 'suits', name: 'FIND THE VACUUM SUITS', skills: ['SURVIVAL'], dc: 10 },
 ];
+/** carga del hangar: caben 2 de 3 */
+export const CARGO: Record<string, { name: string; desc: string }> = {
+  fuel: { name: 'FUEL CELLS', desc: 'Jump drive starts with 1 charge' },
+  plates: { name: 'ARMOR PLATES', desc: 'Hull +10' },
+  ammo: { name: 'CANNON AMMO', desc: 'Mining cannon +3 damage' },
+};
+/** antes del salto hay que purgar 2 de estos 4 sistemas */
+export const PURGE: Record<string, string> = { food: 'FOOD & WATER', weapon: 'MINING CANNON', navmem: 'NAV MEMORY', cryo2: 'SECONDARY CRYO' };
+export const DESTS: Record<string, string> = { proxima: 'PROXIMA CENTAURI', barnard: "BARNARD'S STAR", signal: 'UNKNOWN SIGNAL' };
+const ROUTES: Record<string, { name: string; desc: string }> = {
+  debris: { name: 'DEBRIS', desc: 'DC 15 · DEF +4 · cannons −2 · fail: 1d6 hull' },
+  rad: { name: 'RADIATION', desc: 'DC 13 · no missile lock · shields −2' },
+  void: { name: 'CLEAN VOID', desc: 'no evasion · +1 jump charge' },
+};
 export const STATIONS: { id: Station; name: string; file: string; skill: string }[] = [
   { id: 'eng', name: 'ENGINEERING', file: 'mlr7-eng', skill: 'ENGINEERING' },
   { id: 'comms', name: 'COMMS', file: 'mlr7-comms', skill: 'HACKING' },
@@ -22,9 +37,9 @@ export const STATIONS: { id: Station; name: string; file: string; skill: string 
   { id: 'gun', name: 'GUNNERY', file: 'mlr7-gun', skill: 'GUNNERY' },
   { id: 'nav', name: 'NAV', file: 'mlr7-nav', skill: 'SCIENCE' },
 ];
-const STEPS: (Station | 'enemy')[] = ['eng', 'comms', 'helm', 'gun', 'nav', 'enemy'];
 const MLR = { hull: 30, shields: 6, def: 12 }, FOE = { hull: 40, shields: 8, def: 13, atk: 5, missile: 6 };
 export const JUMP_CHARGES = 4;
+export const CHASE_SECONDS = 60;
 export const BRIDGE_ART = 'bridge_a_room.png';
 
 const noMods = () => ({ def: 0, jam: 0, scan: 0, S: 0, E: 0, W: 0, gun: 0, dbl: false });
@@ -34,10 +49,11 @@ export const newShip = (adv = 0): ShipState => ({
   mods: noMods(), stations: {}, res: {},
   cfg: { corr: 0, sec: 0, dest: '', dist: '', echo: '', glitch: true },
 });
+const fmt = (ms: number) => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 
 export class Ship {
   private bridge: HTMLElement; private chal: HTMLElement; private fx: HTMLElement; private frame?: HTMLElement;
-  private view = false; private sig = ''; private csig = ''; private seen = '';
+  private view = false; private sig = ''; private csig = ''; private seen = ''; private resolving = '';
   constructor(private g: Game) {
     const stage = document.getElementById('stage')!;
     this.bridge = mk('bridge', stage); this.chal = mk('challenge', stage); this.fx = mk('jumpfx', stage);
@@ -48,10 +64,11 @@ export class Ship {
     this.chal.addEventListener('click', (e) => this.onChalClick(e.target as HTMLElement));
     for (const el of [this.bridge, this.chal]) el.addEventListener('pointerdown', (e) => e.stopPropagation());
     addEventListener('message', (e) => this.onConsoleMessage(e.data));
+    setInterval(() => this.clock(), 500);
   }
   get s(): ShipState { return this.g.world.ship || newShip(); }
   private set(path: string, v: unknown) { this.g.net.setWorld(`ship/${path}`, v); }
-  private ensure() { if (!this.g.world.ship) this.g.net.setWorld('ship', newShip(this.g.world.challenge?.fail || 0)); }
+  private ensure() { const c = this.g.world.challenge; if (!this.g.world.ship) this.g.net.setWorld('ship', newShip((c?.fail || 0) + (c?.careful || 0))); }
   private me() { return this.g.net.uid; }
   private bonus(skill: string) { const a = SKILL_ATTR[skill] as Attr; return bon(this.g.sheet.attrs[a]) + (this.g.sheet.skills[skill] || 0); }
 
@@ -66,23 +83,38 @@ export class Ship {
     this.csig = ''; this.update();
   }
   challengeReset(start: boolean) {
-    const c: Challenge | null = start ? { active: true, succ: 0, fail: 0, done: false, tasks: {} } : null;
+    const c: Challenge | null = start ? { active: true, succ: 0, fail: 0, done: false, tasks: {}, careful: 0, cargo: [] } : null;
     this.g.net.setWorld('challenge', c); this.csig = '';
-    if (start) { this.g.net.log('> HANGAR BAY: the MLR-7 sits locked in its clamps. 3 successes before 3 failures.'); sfx('alarm'); }
+    if (start) { this.g.net.log('> HANGAR BAY: the MLR-7 sits locked in its clamps. 3 successes before 3 failures. The bay is venting air.'); sfx('alarm'); }
   }
-  private attempt(id: string) {
+  /** careful: +2 a la tirada pero la fragata gana una ronda. Sin trajes de vacío, las demás tareas van a −2 */
+  attempt(id: string, careful = false) {
     const c = this.g.world.challenge; const t = TASKS.find((x) => x.id === id); if (!c || !c.active || c.done || !t || c.tasks?.[id]) return;
     const skill = t.skills.slice().sort((a, b) => this.bonus(b) - this.bonus(a))[0];
-    const ok = this.g.skillRoll(skill, t.dc, `tries to ${t.name.toLowerCase()}`);
-    const succ = c.succ + (ok ? 1 : 0), fail = c.fail + (ok ? 0 : 1), done = succ >= 3 || fail >= 3;
+    const vac = id !== 'suits' && !c.tasks?.suits ? -2 : 0;
+    const ok = this.g.skillRoll(skill, t.dc, `${careful ? 'carefully ' : ''}tries to ${t.name.toLowerCase()}${vac ? ' (no suit: −2)' : ''}`, false, (careful ? 2 : 0) + vac);
+    const succ = c.succ + (ok ? 1 : 0), fail = c.fail + (ok ? 0 : 1), done = succ >= 3 || fail >= 3, careful2 = (c.careful || 0) + (careful ? 1 : 0);
     if (ok) this.g.net.setWorld(`challenge/tasks/${id}`, true);
-    this.g.net.setWorld('challenge/succ', succ); this.g.net.setWorld('challenge/fail', fail);
-    this.g.net.setWorld('challenge/last', `${this.g.sheet.name}: ${t.name} ${ok ? 'OK' : 'FAILED'}`);
+    this.g.net.setWorld('challenge/succ', succ); this.g.net.setWorld('challenge/fail', fail); this.g.net.setWorld('challenge/careful', careful2);
+    this.g.net.setWorld('challenge/last', `${this.g.sheet.name}: ${t.name} ${ok ? 'OK' : 'FAILED'}${careful ? ' (CAREFUL)' : ''}`);
     if (done) {
+      const adv = fail + careful2;
       this.g.net.setWorld('challenge/done', true);
-      if (this.g.world.ship) this.set('adv', fail); else this.g.net.setWorld('ship', newShip(fail));
-      this.g.net.log(succ >= 3 ? `> The MLR-7 breaks free of its clamps. The frigate gains ${fail} round${fail === 1 ? '' : 's'} on you.` : `> Too slow. You force your way aboard, but the frigate gains ${fail} rounds on you.`);
+      if (this.g.world.ship) this.set('adv', adv); else this.g.net.setWorld('ship', newShip(adv));
+      this.g.net.log(succ >= 3 ? `> The MLR-7 breaks free of its clamps. The frigate gains ${adv} round${adv === 1 ? '' : 's'} on you.` : `> Too slow. You force your way aboard, but the frigate gains ${adv} rounds on you.`);
     }
+  }
+  toggleCargo(id: string) {
+    const c = this.g.world.challenge; if (!c?.active) return; const cur = c.cargo || [];
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : cur.length >= 2 ? cur : [...cur, id];
+    if (next !== cur) { this.g.net.setWorld('challenge/cargo', next); if (next.length > cur.length) this.g.net.log(`> ${this.g.sheet.name} hauls the ${CARGO[id].name} toward the MLR-7.`); }
+  }
+  /** DM: abrir el ala B. La tripulación ayuda en la persecución, pero la fragata gana una ronda */
+  openWingB() {
+    const c = this.g.world.challenge; if (!c || c.crew) return;
+    this.g.net.setWorld('challenge/crew', true); this.g.net.setWorld('challenge/careful', (c.careful || 0) + 1);
+    if (this.g.world.ship) this.set('adv', (this.s.adv || 0) + 1);
+    this.g.net.log('> WING B OPENS. A dozen prisoners pour into the hangar. They will crew the MLR-7 with you, but the delay costs a round.');
   }
   private renderChallenge() {
     const c = this.g.world.challenge; const here = this.g.board?.data.id === 'hangar' && !this.view && !this.g.save.body.dead;
@@ -91,17 +123,26 @@ export class Ship {
     const dots = (n: number, cls: string) => [0, 1, 2].map((i) => `<i class="${i < n ? cls : ''}"></i>`).join('');
     const rows = TASKS.map((t) => {
       const best = t.skills.slice().sort((a, b) => this.bonus(b) - this.bonus(a))[0]; const done = !!c.tasks?.[t.id];
-      return `<button class="task${done ? ' done' : ''}" data-t="${t.id}"${done || c.done || this.g.dm ? ' disabled' : ''}><span>${t.name}</span><small>${t.skills.join(' / ')} · DC ${t.dc}</small><b>${done ? '✓' : `+${this.bonus(best)}`}</b></button>`;
+      const vac = t.id !== 'suits' && !c.tasks?.suits ? -2 : 0; const b = this.bonus(best) + vac; const off = done || c.done || this.g.dm;
+      const sg = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+      return `<div class="task${done ? ' done' : ''}"><span>${t.name}</span><small>${t.skills.join(' / ')} · DC ${t.dc}${vac ? ' · NO SUIT −2' : ''}</small>
+        ${done ? '<b>✓</b>' : `<div class="tb"><button data-t="${t.id}"${off ? ' disabled' : ''}>FAST ${sg(b)}</button><button data-t="${t.id}" data-c="1"${off ? ' disabled' : ''}>CAREFUL ${sg(b + 2)}</button></div>`}</div>`;
     }).join('');
+    const cargo = Object.entries(CARGO).map(([id, k]) => `<button class="cg${c.cargo?.includes(id) ? ' on' : ''}" data-cg="${id}"${c.done && !this.g.dm ? '' : ''}><span>${k.name}</span><small>${k.desc}</small></button>`).join('');
     this.chal.className = '';
     this.chal.innerHTML = `<div class="plate">HANGAR BAY // MLR-7 LAUNCH PREP<span class="x">×</span></div><div class="scr">
       <div class="track"><span>SUCCESS</span>${dots(c.succ, 'ok')}<span>FAILURE</span>${dots(c.fail, 'bad')}</div>
-      ${rows}<p class="dim">${esc(c.last || 'Each failure gives the frigate a head start.')}</p>
+      ${rows}<p class="dim">CAREFUL: +2, but the frigate gains a round.</p>
+      <h6>CARGO · ROOM FOR 2 (${(c.cargo || []).length}/2)</h6><div class="cargo">${cargo}</div>
+      <p class="dim">${esc(c.last || 'Each failure gives the frigate a head start.')}${c.crew ? ' · WING B CREW ABOARD' : ''}</p>
+      ${this.g.dm && !c.crew ? '<div class="row"><button class="key wingb">OPEN WING B</button></div>' : ''}
       ${c.done ? `<div class="row"><button class="key embark">BOARD THE MLR-7</button></div>` : ''}</div>`;
   }
   private onChalClick(el: HTMLElement) {
     if (el.closest('.x')) { this.chal.className = 'hidden'; this.csig = 'closed'; return; }
-    const t = el.closest('[data-t]') as HTMLElement | null; if (t) return this.attempt(t.dataset.t!);
+    const t = el.closest('[data-t]') as HTMLElement | null; if (t) return this.attempt(t.dataset.t!, !!t.dataset.c);
+    const cg = el.closest('[data-cg]') as HTMLElement | null; if (cg) return this.toggleCargo(cg.dataset.cg!);
+    if (el.closest('.wingb')) return this.openWingB();
     if (el.closest('.embark')) this.embark();
   }
 
@@ -113,137 +154,219 @@ export class Ship {
   }
   toggleBridge(on: boolean) { this.view = on; this.sig = ''; this.csig = ''; this.update(); }
 
-  update() { this.renderChallenge(); this.renderBridge(); this.renderJump(); this.autoEnemy(); }
-  /** sin DM conectado, la fragata dispara sola (lo hace el recluso a bordo con el uid menor) */
-  private autoKey = '';
-  private autoEnemy() {
-    const s = this.s; if (s.phase !== 'chase' || STEPS[s.step] !== 'enemy') return;
-    const ps = Object.values(this.g.players); if (ps.some((p) => p.dm)) return;
-    const aboard = ps.filter((p) => p.aboard).map((p) => p.uid).sort(); if (aboard[0] !== this.me()) return;
-    const k = `${s.round}`; if (this.autoKey === k) return; this.autoKey = k;
-    setTimeout(() => { const n = this.s; if (n.phase === 'chase' && STEPS[n.step] === 'enemy' && n.round === s.round) this.enemyFire(); }, 1200);
-  }
+  update() { this.renderChallenge(); this.renderBridge(); this.renderJump(); this.clock(); }
 
+  /** quién resuelve las rondas: el DM, o sin DM el recluso a bordo con el uid menor */
+  private controller() {
+    const ps = Object.values(this.g.players); if (this.g.dm) return true; if (ps.some((p) => p.dm)) return false;
+    const aboard = ps.filter((p) => p.aboard).map((p) => p.uid).concat(this.g.save.aboard ? [this.me()] : []).sort(); return aboard[0] === this.me();
+  }
+  /** estaciones que todavía deben planear: ocupadas y en línea, o vacías si el DM está jugándolas no cuenta */
+  private pending(s = this.s) {
+    return STATIONS.filter((st) => { const occ = s.stations?.[st.id]; return occ && !s.broken?.[st.id] && !s.plan?.[st.id] && (occ === this.me() || this.g.players[occ]); }).map((st) => st.id);
+  }
+  /** reloj de la fase de planeación: franja en la placa y resolución automática */
+  private clock() {
+    const s = this.s; if (s.phase !== 'chase') return;
+    const left = (s.deadline || 0) - Date.now(); const pend = this.pending(s);
+    const span = this.bridge.querySelector('.plate span') as HTMLElement | null;
+    if (span && this.view) { const occ = STATIONS.filter((st) => s.stations?.[st.id] && !s.broken?.[st.id]).length;
+      span.textContent = `ROUND ${s.round} · PLANNING · ${fmt(left)} · ${occ - pend.length}/${occ} READY`; span.classList.toggle('hurry', left < 15000); }
+    if (!this.controller()) return;
+    const anyOcc = STATIONS.some((st) => s.stations?.[st.id]);
+    if ((anyOcc && !pend.length) || left <= 0) this.resolve();
+  }
   private renderBridge() {
     if (!this.view) { this.bridge.className = 'hidden'; return; }
-    const s = this.s, g = this.g; const step = STEPS[s.step] || 'eng'; const chase = s.phase === 'chase';
+    const s = this.s, g = this.g; const chase = s.phase === 'chase';
     const sig = JSON.stringify([s, Object.values(g.players).map((p) => [p.uid, p.name, p.aboard])]); if (sig === this.sig) return; this.sig = sig;
-    const name = (uid?: string) => (uid ? g.players[uid]?.name || '—' : '');
+    const name = (uid?: string) => (uid ? (uid === this.me() ? g.sheet.name : g.players[uid]?.name) || '—' : '');
     const bar = (v: number, m: number, cls = '') => `<em class="${cls}"><u style="width:${Math.max(0, Math.round((100 * v) / m))}%"></u></em>`;
     const cards = STATIONS.map((st) => {
-      const occ = s.stations?.[st.id]; const mine = occ === this.me(); const active = chase && step === st.id; const canAct = active && (mine || (g.dm && !occ));
+      const occ = s.stations?.[st.id]; const mine = occ === this.me(); const broken = !!s.broken?.[st.id]; const planned = s.plan?.[st.id];
+      const canAct = chase && !planned && !broken && (mine || (g.dm && !occ));
       const jumpNav = st.id === 'nav' && s.phase === 'jump' && (mine || (g.dm && !occ));
       let btn = '';
       if (canAct) {
-        btn = `<button class="key con" data-st="${st.id}">CONSOLE</button>`;
-        btn += st.id === 'comms' ? `<button class="key roll" data-r="jam">JAM</button><button class="key roll" data-r="scan">SCAN</button>`
-          : st.id === 'eng' ? `<button class="key roll" data-r="split">2/2/2</button>` : `<button class="key roll" data-r="${st.id}">ROLL</button>`;
-      } else if (jumpNav) btn = `<button class="key con big" data-st="nav">PLOT THE JUMP</button>`;
+        if (st.id === 'eng') {
+          btn = `<button class="key con" data-st="eng">CONSOLE</button><button class="key roll" data-r="split">2/2/2</button>`;
+          for (const k of Object.keys(s.broken || {}) as Station[]) if (s.broken![k]) btn += `<button class="key roll" data-r="fix-${k}">FIX ${STATIONS.find((x) => x.id === k)!.name.slice(0, 4)}</button>`;
+        } else if (st.id === 'comms') btn = `<button class="key con" data-st="comms">CONSOLE</button><button class="key roll" data-r="jam">JAM</button><button class="key roll" data-r="scan">SCAN</button><button class="key roll" data-r="spoof">SPOOF</button>`;
+        else if (st.id === 'helm' && !s.route) btn = Object.entries(ROUTES).map(([k, r]) => `<button class="key route" data-rt="${k}" title="${r.desc}">${r.name}</button>`).join('');
+        else btn = `<button class="key con" data-st="${st.id}">CONSOLE</button><button class="key roll" data-r="${st.id}">ROLL</button>`;
+      } else if (jumpNav) btn = `<button class="key con big plot" data-st="nav"${(s.purge || []).length === 2 && s.jump?.dest ? '' : ' disabled'}>PLOT THE JUMP</button>`;
       else if (!occ && !g.dm && g.save.aboard) btn = `<button class="key take" data-st="${st.id}">TAKE</button>`;
       else if (mine && !chase) btn = `<button class="key con" data-st="${st.id}">TEST</button><button class="key leave" data-st="${st.id}">LEAVE</button>`;
-      return `<div class="st${active ? ' on' : ''}${mine ? ' mine' : ''}"><h5>${st.name}</h5><b>${esc(name(occ)) || '<span class="dim">EMPTY</span>'}</b>
-        <small>${esc(s.res?.[st.id] || (active ? 'YOUR MOVE' : ''))}</small><div class="btns">${btn}</div></div>`;
+      const info = broken ? '<span class="bad">OFFLINE · ENG CAN FIX</span>' : esc(planned?.text || (canAct ? (st.id === 'helm' && s.route ? `ROUTE: ${ROUTES[s.route].name}` : 'YOUR MOVE') : chase && occ ? 'PLANNING...' : s.res?.[st.id] || ''));
+      return `<div class="st${canAct ? ' on' : ''}${mine ? ' mine' : ''}${broken ? ' broken' : ''}${planned ? ' ready' : ''}"><h5>${st.name}${planned ? ' ✓' : ''}</h5><b>${esc(name(occ)) || '<span class="dim">EMPTY</span>'}</b>
+        <small>${info}</small><div class="btns">${btn}</div></div>`;
     }).join('');
     const charges = Array.from({ length: JUMP_CHARGES }, (_, i) => `<i class="${i < s.charges ? 'on' : ''}"></i>`).join('');
-    const stepName = s.phase === 'dock' ? 'DOCKED' : s.phase === 'chase' ? `ROUND ${s.round} · ${step === 'enemy' ? 'FN CUSTODIA FIRES' : STATIONS.find((x) => x.id === step)!.name}` : s.phase === 'jump' ? 'JUMP DRIVE CHARGED · NAV PLOTS THE JUMP' : 'JUMP';
+    const stepName = s.phase === 'dock' ? 'DOCKED' : chase ? `ROUND ${s.round} · PLANNING` : s.phase === 'jump' ? 'JUMP DRIVE CHARGED · PURGE 2 SYSTEMS · NAV PLOTS THE JUMP' : 'JUMP';
+    const missiles = s.round % 2 === 0; const nomiss = s.nomiss || s.route === 'rad';
+    const intent = chase ? `<p class="intent">NEXT: CANNONS${missiles ? (nomiss ? ' · <s>MISSILES</s> NO LOCK' : ' + <b class="bad">MISSILES</b>') : ''}</p>` : '';
+    const jumpPanel = s.phase === 'jump' ? `<div class="scr jumpsel"><h5>PURGE 2 SYSTEMS (${(s.purge || []).length}/2) — THE DRIVE CAN'T CARRY THE MASS</h5><div class="opts">${Object.entries(PURGE).map(([k, n]) =>
+      `<button class="key pg${s.purge?.includes(k) ? ' on' : ''}" data-pg="${k}">${n}</button>`).join('')}</div>
+      <h5>DESTINATION ${s.jump?.dest ? `· ${DESTS[s.jump.dest]}` : '· NAV CHOOSES'}</h5><div class="opts">${Object.entries(DESTS).map(([k, n]) =>
+      `<button class="key ds${s.jump?.dest === k ? ' on' : ''}" data-ds="${k}"${s.stations?.nav === this.me() || (g.dm && !s.stations?.nav) ? '' : ' disabled'}>${n}</button>`).join('')}</div></div>` : '';
     const dm = g.dm ? `<div class="dmrow">
       ${s.phase === 'dock' ? '<button class="key start">START CHASE</button>' : ''}
-      ${chase ? `<button class="key next">NEXT STEP</button>${step === 'enemy' ? '<button class="key fire">ENEMY FIRE</button>' : ''}` : ''}
+      ${chase ? '<button class="key next">RESOLVE ROUND NOW</button>' : ''}
       <button class="key hull" data-d="-1">HULL −</button><button class="key hull" data-d="1">HULL +</button><button class="key d6">+1d6 HULL DMG</button>
       ${s.phase === 'jump' ? '<button class="key force">FORCE JUMP</button>' : ''}
       <button class="key cfg">SETTINGS</button><button class="key reset">RESET SHIP</button><button class="key close">CLOSE</button></div>`
       : `<div class="dmrow">${s.phase === 'dock' && g.save.aboard ? '<button class="key off">DISEMBARK</button>' : ''}</div>`;
     this.bridge.className = '';
-    // la fragata por el ventanal: aparece en la persecución y se acerca con cada ronda (y con su ventaja)
+    // la fragata por el ventanal: aparece en la persecución y se acerca con cada ronda (y con su ventaja); se sacude al recibir un impacto
     const near = s.phase === 'dock' ? 0 : Math.min(1.0, 0.42 + 0.1 * (Math.max(1, s.round) + (s.adv || 0)));
-    const foeImg = s.phase === 'dock' ? '' : `<img class="custodia${chase && step === 'enemy' ? ' firing' : ''}${s.phase !== 'chase' ? ' far' : ''}" src="${BASE}ui/custodia.png" style="--k:${near.toFixed(2)}">`;
+    const hit = s.hitT && Date.now() - s.hitT < 1500;
+    const foeImg = s.phase === 'dock' ? '' : `<img class="custodia${hit ? ' hit' : ''}${s.phase !== 'chase' ? ' far' : ''}" src="${BASE}ui/custodia.png" style="--k:${near.toFixed(2)}">`;
+    const cargo = (s.cargo || []).map((k) => CARGO[k]?.name).filter(Boolean).join(' · ');
     this.bridge.innerHTML = `<div class="scene">${foeImg}<img class="room" src="${BASE}ui/${BRIDGE_ART}"></div><div class="plate">MLR-7 // BRIDGE<span>${stepName}</span></div>
       <div class="status">
-        <div class="scr ship"><h5>MLR-7</h5><p>HULL ${s.mlr.hull}/${s.mlr.max}${s.damaged ? ' <b class="bad">BREACHED</b>' : ''}</p>${bar(s.mlr.hull, s.mlr.max)}<p class="dim">SHIELDS ${s.mlr.shields}/${MLR.shields} · DEF ${MLR.def}${s.mods.def + s.mods.E ? ` +${s.mods.def + s.mods.E}` : ''}</p></div>
+        <div class="scr ship"><h5>MLR-7</h5><p>HULL ${s.mlr.hull}/${s.mlr.max}${s.damaged ? ' <b class="bad">BREACHED</b>' : ''}</p>${bar(s.mlr.hull, s.mlr.max)}<p class="dim">SHIELDS ${s.mlr.shields}/${MLR.shields} · DEF ${MLR.def}${s.mods.def + s.mods.E ? ` +${s.mods.def + s.mods.E}` : ''}${cargo ? ` · ${cargo}` : ''}${s.crew ? ' · WING B CREW' : ''}</p></div>
         <div class="scr jumpc"><h5>JUMP DRIVE</h5><div class="charges">${charges}</div><p class="dim">${s.charges}/${JUMP_CHARGES} CHARGES${s.adv ? ` · HEAD START ${s.adv}` : ''}</p></div>
-        <div class="scr foe"><h5>FN CUSTODIA</h5>${s.phase === 'dock' ? '<p class="dim">NO CONTACT</p>' : `<p>HULL ${s.foe.hull}/${s.foe.max}</p>${bar(s.foe.hull, s.foe.max, 'red')}<p class="dim">SHIELDS ${s.foe.shields}/${FOE.shields} · DEF ${FOE.def}</p>`}</div>
-      </div>
+        <div class="scr foe"><h5>FN CUSTODIA</h5>${s.phase === 'dock' ? '<p class="dim">NO CONTACT</p>' : `<p>HULL ${s.foe.hull}/${s.foe.max}</p>${bar(s.foe.hull, s.foe.max, 'red')}<p class="dim">SHIELDS ${s.foe.shields}/${FOE.shields} · DEF ${FOE.def}</p>${intent}`}</div>
+      </div>${jumpPanel}
       <div class="stations">${cards}</div>${dm}`;
+    this.clock();
   }
   private onBridgeClick(el: HTMLElement) {
     const s = this.s, d = (k: string) => (el.closest(`[data-${k}]`) as HTMLElement | null)?.dataset[k];
+    if ((el as HTMLButtonElement).disabled) return;
     if (el.closest('.take')) { const st = d('st') as Station; if (!s.stations?.[st]) this.set(`stations/${st}`, this.me()); return; }
     if (el.closest('.leave')) return this.set(`stations/${d('st')}`, null);
+    if (el.closest('.plot')) return this.plotJump();
     if (el.closest('.con')) return this.openConsole(d('st') as Station);
     if (el.closest('.roll')) return this.rollInstead(d('r')!);
+    if (el.closest('.route')) return this.pickRoute(d('rt') as 'debris' | 'rad' | 'void');
+    if (el.closest('.pg')) return this.togglePurge(d('pg')!);
+    if (el.closest('.ds')) return this.set('jump', { ...(s.jump || {}), dest: d('ds')! });
     if (el.closest('.off')) return this.disembark();
     if (!this.g.dm) return;
     if (el.closest('.start')) return this.startChase();
-    if (el.closest('.next')) return this.advance();
-    if (el.closest('.fire')) return this.enemyFire();
+    if (el.closest('.next')) return this.resolve(true);
     if (el.closest('.hull')) return this.set('mlr/hull', Math.max(0, Math.min(s.mlr.max, s.mlr.hull + +d('d')!)));
     if (el.closest('.d6')) { const n = rollDice('1d6').total; this.damage(n, `The hull buckles (${n}).`); return; }
-    if (el.closest('.force')) return this.set('phase', 'jumping'), this.set('t', Date.now());
+    if (el.closest('.force')) return this.jumpNow(this.s.jump?.dest || 'proxima', 'clean', 0);
     if (el.closest('.cfg')) return this.settings();
-    if (el.closest('.reset')) { this.g.net.setWorld('ship', newShip(this.g.world.challenge?.fail || 0)); this.g.net.log('> The DM resets the MLR-7.'); return; }
+    if (el.closest('.reset')) { this.g.net.setWorld('ship', newShip((this.g.world.challenge?.fail || 0) + (this.g.world.challenge?.careful || 0))); this.g.net.log('> The DM resets the MLR-7.'); return; }
     if (el.closest('.close')) this.toggleBridge(false);
   }
 
-  // ================================================================ escena 3: persecución
+  // ================================================================ escena 3: persecución (rondas simultáneas)
   startChase() {
-    this.ensure(); const s = this.s;
-    this.g.net.setWorld('ship', { ...s, phase: 'chase', round: 1, step: 0, mods: noMods(), res: {} });
-    this.g.net.log('> CONTACT: FN CUSTODIA on intercept course. All stations!');
+    this.ensure(); const s = this.s; const c = this.g.world.challenge;
+    const cargo = c?.cargo || []; const crew = !!c?.crew; const max = MLR.hull + (cargo.includes('plates') ? 10 : 0);
+    this.g.net.setWorld('ship', { ...s, phase: 'chase', round: 1, step: 0, mods: noMods(), res: {}, plan: {}, cargo, crew, broken: {}, breaks: 0, spoofs: 0,
+      charges: cargo.includes('fuel') ? 1 : 0, mlr: { hull: max, max, shields: MLR.shields }, deadline: Date.now() + CHASE_SECONDS * 1000 });
+    this.g.net.log(`> CONTACT: FN CUSTODIA on intercept course. All stations: you have ${CHASE_SECONDS} seconds per round. Plan together.`);
     for (let i = 0; i < s.adv; i++) this.volley(false, `head start ${i + 1}/${s.adv}`);
   }
-  /** pasa al siguiente puesto; tras el enemigo empieza otra ronda */
-  advance() {
-    const s = this.s; if (s.phase !== 'chase') return;
-    if (STEPS[s.step] === 'enemy' || s.step >= STEPS.length - 1) {
-      this.g.net.setWorld('ship', { ...this.s, round: s.round + 1, step: 0, mods: noMods(), res: {} }); this.g.net.log(`> Round ${s.round + 1}.`);
-    } else this.set('step', s.step + 1);
+  private plan(st: Station, e: Omit<PlanEntry, 'by'>) { this.set(`plan/${st}`, { by: this.me(), ...e }); }
+  private canPlan(st: Station) { const s = this.s; const occ = s.stations?.[st]; return s.phase === 'chase' && !s.plan?.[st] && !s.broken?.[st] && (occ === this.me() || (this.g.dm && !occ)); }
+  pickRoute(r: 'debris' | 'rad' | 'void') {
+    if (!this.canPlan('helm')) return;
+    this.set('route', r);
+    if (r === 'void') { this.set('mods/def', 0); this.plan('helm', { text: 'CLEAN VOID · DEF +0 · +1 CHARGE' }); }
+    else this.g.net.log(`> HELM sets course through the ${ROUTES[r].name}.`);
   }
-  private result(st: Station, text: string) { this.set(`res/${st}`, text); }
   /** tiradas sin consola (si alguien no puede jugarla, tira el dado normal) */
   rollInstead(kind: string) {
     const s = this.s, m = { ...s.mods };
-    if (kind === 'split') { m.S = 2; m.E = 2; m.W = 2; this.set('mods', m); this.recharge(2); this.result('eng', 'SHIELDS +2 · ENGINES +2 · WEAPONS +2'); return this.advance(); }
+    if (kind === 'split') { if (!this.canPlan('eng')) return; m.S = 2; m.E = 2; m.W = 2; this.set('mods', m); this.recharge(2); return this.plan('eng', { text: 'SHIELDS +2 · ENGINES +2 · WEAPONS +2' }); }
+    if (kind.startsWith('fix-')) {
+      if (!this.canPlan('eng')) return; const st = kind.slice(4) as Station;
+      const ok = this.g.skillRoll('ENGINEERING', 13, `repairs ${STATIONS.find((x) => x.id === st)!.name}`);
+      if (ok) { this.set(`broken/${st}`, null); this.g.net.log(`> ${STATIONS.find((x) => x.id === st)!.name} back online.`); }
+      return this.plan('eng', { text: ok ? `REPAIRED ${st.toUpperCase()}` : 'REPAIR FAILED' });
+    }
     if (kind === 'jam' || kind === 'scan') {
+      if (!this.canPlan('comms')) return;
       const ok = this.g.skillRoll('HACKING', 14, kind === 'jam' ? 'jams the frigate' : 'scans for a weak point');
       if (ok) { if (kind === 'jam') m.jam = 2; else m.scan = 2; this.set('mods', m); }
-      this.result('comms', ok ? (kind === 'jam' ? 'JAM −2' : 'SCAN +2') : 'NO EFFECT'); return this.advance();
+      return this.plan('comms', { text: ok ? (kind === 'jam' ? 'JAM −2' : 'SCAN +2') : 'NO EFFECT' });
+    }
+    if (kind === 'spoof') {
+      if (!this.canPlan('comms')) return; const dc = 15 + 2 * (s.spoofs || 0);
+      const sk = this.bonus('PERSUASION') >= this.bonus('HACKING') ? 'PERSUASION' : 'HACKING';
+      const ok = this.g.skillRoll(sk, dc, 'spoofs a Custodia command code');
+      this.set('spoofs', (s.spoofs || 0) + 1); if (ok) this.set('nomiss', true);
+      if (ok) this.g.net.log('> COMMS: "Custodia, this is Terra Penal control, hold fire." Their missile lock drops.');
+      return this.plan('comms', { text: ok ? 'SPOOFED · NO MISSILES' : 'SPOOF FAILED' });
     }
     if (kind === 'helm') {
-      const r = this.roll('PILOTING', 0, 13, 'evades'); m.def = r.d === 20 ? 4 : r.ok ? 2 : 0; this.set('mods', m);
-      this.result('helm', `DEF +${m.def}`); return this.advance();
+      if (!this.canPlan('helm') || !s.route) return; const dc = s.route === 'debris' ? 15 : 13;
+      const r = this.roll('PILOTING', 0, dc, `flies through the ${ROUTES[s.route].name.toLowerCase()}`);
+      m.def = !r.ok ? 0 : s.route === 'debris' ? 4 : r.d === 20 ? 4 : 2; this.set('mods', m);
+      return this.plan('helm', { text: `${ROUTES[s.route].name} · DEF +${m.def}`, ok: r.ok });
     }
-    if (kind === 'gun') return this.fire(0, false);
-    if (kind === 'nav') return this.charge();
+    if (kind === 'gun') { if (!this.canPlan('gun')) return; return this.aimGun(0, false); }
+    if (kind === 'nav') { if (!this.canPlan('nav')) return; return this.chargeRoll(); }
   }
   /** d20 + habilidad + modificador contra una dificultad, con dado en pantalla */
   private roll(skill: string, mod: number, vs: number, what: string) {
-    const d = rollDice('1d20').total, b = this.bonus(skill) + mod, ok = d === 20 || (d !== 1 && d + b >= vs);
+    const d = rollDice('1d20').total, b = this.bonus(skill) + mod + this.g.takeBoost(), ok = d === 20 || (d !== 1 && d + b >= vs);
     this.g.net.log({ text: `> ${this.g.sheet.name} ${what}: d20 ${d} ${b >= 0 ? '+' : ''}${b} = ${d + b} vs ${vs} → ${ok ? 'SUCCESS' : 'FAIL'}`, dice: { d, mod: b, vs, who: this.g.sheet.name, crit: d === 20 ? 'crit' : d === 1 ? 'fumble' : ok ? 'hit' : 'miss' } });
     return { d, ok };
   }
-  private fire(consoleMod: number, dbl: boolean) {
-    const s = this.s; const r = this.roll('GUNNERY', s.mods.W + consoleMod + s.mods.scan, FOE.def, 'fires the mining cannon');
-    if (r.ok) {
-      const raw = rollDice('2d6').total * (dbl || r.d === 20 ? 2 : 1); const sh0 = s.foe.shields, h0 = s.foe.hull; const { sh, hull } = absorb(raw, sh0, h0);
-      this.set('foe/shields', sh); this.set('foe/hull', hull); this.result('gun', `HIT · ${raw} DMG`);
-      this.g.net.log(`> The FN CUSTODIA takes ${raw}: shields ${sh0}→${sh}, hull ${h0}→${hull}.`);
-    } else this.result('gun', 'MISS');
-    this.advance();
+  /** el artillero apunta durante la planeación: el disparo sale en la resolución, con la energía y el escaneo de esa ronda */
+  private aimGun(consoleMod: number, dbl: boolean) {
+    const d = rollDice('1d20').total; const b = this.bonus('GUNNERY') + consoleMod + this.g.takeBoost();
+    this.plan('gun', { text: `LOCKED ON · d20 ${d}`, d, b, dbl });
   }
-  private charge() {
-    const s = this.s; const r = this.roll('SCIENCE', 0, 13, 'charges the jump drive');
-    const c = Math.min(JUMP_CHARGES, s.charges + (r.ok ? 1 : 0)); this.set('charges', c); this.result('nav', r.ok ? `CHARGE ${c}/${JUMP_CHARGES}` : 'NO CHARGE');
-    if (c >= JUMP_CHARGES) { this.set('phase', 'jump'); this.g.net.log('> JUMP DRIVE CHARGED. Navigator: plot the jump!'); return; }
-    this.advance();
+  private chargeRoll() {
+    const r = this.roll('SCIENCE', 0, 13, 'charges the jump drive');
+    this.plan('nav', { text: r.ok ? 'CHARGE READY' : 'NO CHARGE', ok: r.ok });
   }
-  /** turno de la fragata: cañones cada ronda; misiles cada 2 rondas */
+  /** resolución en cascada: ING/COMMS/TIMÓN ya aplicaron sus modificadores → ARTILLERÍA → NAV → la fragata → siguiente ronda */
+  resolve(force = false) {
+    const s = this.s; if (s.phase !== 'chase') return; const key = `${s.round}`;
+    if (this.resolving === key && !force) return; this.resolving = key;
+    const p = s.plan || {}; this.g.net.log(`> ROUND ${s.round} RESOLVES.`);
+    // artillería
+    const gp = p.gun;
+    if (gp && gp.d !== undefined && !s.broken?.gun) {
+      const b = (gp.b || 0) + s.mods.W + s.mods.scan; const ok = gp.d === 20 || (gp.d !== 1 && gp.d + b >= FOE.def);
+      this.g.net.log({ text: `> MINING CANNON: d20 ${gp.d} +${b} = ${gp.d + b} vs ${FOE.def} → ${ok ? 'HIT' : 'MISS'}`, dice: { d: gp.d, mod: b, vs: FOE.def, who: 'MLR-7', crit: gp.d === 20 ? 'crit' : gp.d === 1 ? 'fumble' : ok ? 'hit' : 'miss' } });
+      if (ok) {
+        const raw = rollDice('2d6').total * (gp.dbl || gp.d === 20 ? 2 : 1) + (s.cargo?.includes('ammo') ? 3 : 0); const sh0 = s.foe.shields, h0 = s.foe.hull; const { sh, hull } = absorb(raw, sh0, h0);
+        this.set('foe/shields', sh); this.set('foe/hull', hull); this.set('hitT', Date.now()); sfx('hit');
+        this.g.net.log(`> The FN CUSTODIA takes ${raw}: shields ${sh0}→${sh}, hull ${h0}→${hull}.${hull < h0 ? ' Debris sprays from her flank.' : ''}`);
+      }
+    }
+    // navegación
+    let charges = s.charges + (p.nav?.ok && !s.broken?.nav ? 1 : 0) + (s.route === 'void' ? 1 : 0);
+    charges = Math.min(JUMP_CHARGES, charges); if (charges !== s.charges) { this.set('charges', charges); this.g.net.log(`> JUMP DRIVE: ${charges}/${JUMP_CHARGES} charges.`); }
+    // ruta: radiación quema escudos; escombros pueden golpear
+    if (s.route === 'rad') { const sh = Math.max(0, this.s.mlr.shields - 2); this.set('mlr/shields', sh); this.g.net.log('> Radiation strips the shields (−2).'); }
+    if (s.route === 'debris' && p.helm && !p.helm.ok) { const n = rollDice('1d6').total; this.damage(n, `Debris tears into the hull (${n}).`); }
+    if (charges >= JUMP_CHARGES) {
+      this.set('phase', 'jump'); this.set('plan', {}); this.g.net.log('> JUMP DRIVE CHARGED. Purge 2 systems to cut mass, and Navigator: plot the jump!'); return;
+    }
+    // la fragata
+    this.enemyFire();
+    // la tripulación del ala B repara entre rondas
+    const n = this.s;
+    if (n.crew) {
+      const br = (Object.keys(n.broken || {}) as Station[]).find((k) => n.broken![k]);
+      if (br) { this.set(`broken/${br}`, null); this.g.net.log(`> Wing B crew gets ${STATIONS.find((x) => x.id === br)!.name} back online.`); }
+      else if (n.mlr.hull < n.mlr.max && n.mlr.hull > 0) { this.set('mlr/hull', Math.min(n.mlr.max, n.mlr.hull + 2)); this.g.net.log('> Wing B crew patches the hull (+2).'); }
+    }
+    const after = this.s;
+    this.g.net.setWorld('ship', { ...after, round: s.round + 1, step: 0, mods: noMods(), res: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v!.text])), plan: {}, route: null, nomiss: null,
+      deadline: Date.now() + CHASE_SECONDS * 1000 });
+    this.g.net.log(`> Round ${s.round + 1}. ${CHASE_SECONDS} seconds.${(s.round + 1) % 2 === 0 ? ' The Custodia is arming missiles.' : ''}`);
+    sfx('beep');
+  }
+  /** la fragata: cañones cada ronda; misiles en las rondas pares (salvo engaño de COMMS o ruta de radiación) */
   enemyFire() {
     const s = this.s; if (s.phase !== 'chase') return;
-    this.volley(false, 'cannons'); if (s.round % 2 === 0) this.volley(true, 'missiles');
-    this.advance();
+    this.volley(false, 'cannons');
+    if (s.round % 2 === 0) { if (s.nomiss || s.route === 'rad') this.g.net.log('> The Custodia\'s missiles can\'t get a lock.'); else this.volley(true, 'missiles'); }
   }
   private volley(missile: boolean, what: string) {
-    const s = this.s; const d = rollDice('1d20').total; const atk = (missile ? FOE.missile : FOE.atk) - s.mods.jam; const def = MLR.def + s.mods.def + s.mods.E;
+    const s = this.s; const d = rollDice('1d20').total; const atk = (missile ? FOE.missile : FOE.atk) - s.mods.jam - (!missile && s.route === 'debris' ? 2 : 0); const def = MLR.def + s.mods.def + s.mods.E;
     const hit = d === 20 || (d !== 1 && d + atk >= def);
     this.g.net.log({ text: `> FN CUSTODIA ${what}: d20 ${d} +${atk} = ${d + atk} vs ${def} → ${hit ? 'HIT' : 'MISS'}`, dice: { d, mod: atk, vs: def, who: 'FN CUSTODIA', crit: d === 20 ? 'crit' : d === 1 ? 'fumble' : hit ? 'hit' : 'miss' } });
     if (!hit) return;
@@ -252,20 +375,50 @@ export class Ship {
   }
   /** la energía a escudos recarga la reserva (sin pasar del máximo) */
   private recharge(n: number) { const s = this.s; if (!n) return; const sh0 = s.mlr.shields, sh = Math.min(MLR.shields, sh0 + n); if (sh !== sh0) { this.set('mlr/shields', sh); this.g.net.log(`> Shields recharge: ${sh0}→${sh}.`); } }
+  /** daño al casco: al cruzar 20, 10 y 5 se apaga un sistema al azar hasta que ING lo repare */
   private damage(n: number, msg: string) {
     const s = this.s; const dmg0 = !!s.damaged; const hull = Math.max(0, s.mlr.hull - n); this.set('mlr/hull', hull); this.g.net.log(`> ${msg}`);
+    const crossed = [20, 10, 5].filter((t) => hull <= t).length;
+    for (let i = s.breaks || 0; i < crossed; i++) this.breakSystem();
+    if (crossed > (s.breaks || 0)) this.set('breaks', crossed);
     if (hull <= 0 && !dmg0) { this.set('damaged', true); this.g.net.log('> HULL BREACH. The MLR-7 limps on — it will start the next session damaged.'); }
+  }
+  /** apaga un sistema al azar (por daño o por los Ecos: el mensaje no dice por qué) */
+  breakSystem(silent = false) {
+    const s = this.s; const ok = (['comms', 'helm', 'gun', 'nav'] as Station[]).filter((k) => !s.broken?.[k]); if (!ok.length) return;
+    const st = ok[Math.floor(Math.random() * ok.length)]; this.set(`broken/${st}`, true); sfx('alarm');
+    this.g.net.log(silent ? `> ERR 0x${(Math.random() * 0xffff | 0).toString(16).toUpperCase()}: ${STATIONS.find((x) => x.id === st)!.name} relay fault.` : `> SYSTEM FAILURE: ${STATIONS.find((x) => x.id === st)!.name} is offline. Engineering can fix it.`);
+  }
+
+  // ================================================================ escena 4: purga, destino y salto
+  togglePurge(k: string) {
+    const s = this.s; if (s.phase !== 'jump' || !this.g.save.aboard && !this.g.dm) return; const cur = s.purge || [];
+    const next = cur.includes(k) ? cur.filter((x) => x !== k) : cur.length >= 2 ? cur : [...cur, k];
+    if (next !== cur) { this.set('purge', next); if (next.length > cur.length) this.g.net.log(`> ${this.g.sheet.name} flags ${PURGE[k]} for purge.`); }
+  }
+  /** NAV traza el salto: CIENCIA 14. El resultado solo decide en qué estado llegan */
+  plotJump() {
+    const s = this.s; if (s.phase !== 'jump' || (s.purge || []).length !== 2 || !s.jump?.dest) return;
+    const r = this.roll('SCIENCE', 0, 14, `plots the jump to ${DESTS[s.jump.dest]}`);
+    this.jumpNow(s.jump.dest, r.d === 20 ? 'perfect' : r.ok ? 'clean' : r.d === 1 ? 'adrift' : 'rough', r.d);
+  }
+  private jumpNow(dest: string, state: string, d: number) {
+    const s = this.s; const purge = s.purge || [];
+    this.g.net.log(`> Purging ${purge.map((k) => PURGE[k]).join(' and ') || 'nothing'}. The MLR-7 sheds mass into the dark.`);
+    this.set('jump', { dest, state, d });
+    this.g.net.setWorld('outcome', { dest: DESTS[dest] || dest, state, purge, hull: s.mlr.hull, max: s.mlr.max, damaged: !!s.damaged, cargo: s.cargo || [], crew: !!s.crew, t: Date.now() });
+    this.set('phase', 'jumping'); this.set('t', Date.now());
   }
 
   // ================================================================ consolas
   /** abre la consola de la estación a pantalla completa; antes le pasa los ajustes del DM */
   openConsole(st: Station) {
-    const cfg = this.s.cfg; const key = `mlr7-${st}`;
+    const cfg = this.s.cfg; const key = `mlr7-${st}`; const jd = this.s.jump?.dest ? DESTS[this.s.jump.dest] : '';
     try {
       const cur = JSON.parse(localStorage.getItem(key) || '{}');
       if (cfg.corr) cur.fcorr = String(cfg.corr); else delete cur.fcorr;
       if (cfg.sec) cur.fsec = String(cfg.sec);
-      if (st === 'nav') { if (cfg.dest) cur.fdest = cfg.dest; if (cfg.dist) cur.fdist = cfg.dist; if (cfg.echo) cur.fecos = cfg.echo; cur.glitch = cfg.glitch; }
+      if (st === 'nav') { if (jd || cfg.dest) cur.fdest = jd || cfg.dest; if (cfg.dist) cur.fdist = cfg.dist; if (cfg.echo) cur.fecos = cfg.echo; cur.glitch = cfg.glitch; }
       localStorage.setItem(key, JSON.stringify(cur));
     } catch { /* sin almacenamiento: la consola usa sus valores */ }
     this.closeConsole();
@@ -280,26 +433,25 @@ export class Ship {
     if (!m || typeof m !== 'object' || !m.nox) return;
     const st = this.frame?.dataset.st as Station | undefined; if (!st) return;
     const s = this.s;
-    if (m.nox === 'jump') { if (s.phase === 'jump') { this.set('phase', 'jumping'); this.set('t', Date.now()); } return; }
-    if (m.nox !== 'console' || s.phase !== 'chase' || STEPS[s.step] !== st) return;   // fuera de su paso: solo práctica
-    const occ = s.stations?.[st]; if (occ && occ !== this.me()) return; if (!occ && !this.g.dm) return;
+    if (m.nox === 'jump') { if (s.phase === 'jump') { this.closeConsole(); this.plotJump(); } return; }
+    if (m.nox !== 'console' || !this.canPlan(st)) return;   // fuera de la planeación: solo práctica
     const t = (m.title || '').toUpperCase(), d = m.desc || ''; const mods = { ...s.mods };
     if (st === 'eng') {
       const r = d.match(/SHIELDS \+(\d+) · ENGINES \+(\d+) · WEAPONS \+(\d+)/); if (r) { mods.S = +r[1]; mods.E = +r[2]; mods.W = +r[3]; }
-      this.set('mods', mods); this.recharge(mods.S); this.result('eng', r ? `S+${mods.S} E+${mods.E} W+${mods.W}` : t); this.advance();
+      this.set('mods', mods); this.recharge(mods.S); this.plan('eng', { text: r ? `S+${mods.S} E+${mods.E} W+${mods.W}` : t });
     } else if (st === 'comms') {
       const v = t.startsWith('CRITICAL') ? 4 : t.includes('LOCKED') ? 2 : 0;
       if (t.includes('JAM')) mods.jam = v; else mods.scan = v; this.set('mods', mods);
-      this.result('comms', v ? `${t.includes('JAM') ? 'JAM −' : 'SCAN +'}${v}` : 'NO EFFECT'); this.advance();
+      this.plan('comms', { text: v ? `${t.includes('JAM') ? 'JAM −' : 'SCAN +'}${v}` : 'NO EFFECT' });
     } else if (st === 'helm') {
-      mods.def = t.startsWith('FLAWLESS') ? 4 : t.startsWith('CLEAN') ? 2 : 0; this.set('mods', mods);
-      this.result('helm', `DEF +${mods.def}${t.startsWith('HULL STRUCK') ? ' · STRUCK' : ''}`);
-      if (t.startsWith('HULL STRUCK')) this.g.net.log('> The helm took a beating. DM: +1d6 hull damage if you wish.');
-      this.advance();
+      if (!s.route) return;
+      const v = t.startsWith('FLAWLESS') ? 4 : t.startsWith('CLEAN') ? 2 : 0; const ok = v > 0;
+      mods.def = !ok ? 0 : s.route === 'debris' ? 4 : v; this.set('mods', mods);
+      this.plan('helm', { text: `${ROUTES[s.route].name} · DEF +${mods.def}`, ok });
     } else if (st === 'gun') {
       const mod = t.startsWith('CRITICAL') ? 4 : t.startsWith('DIRECT') ? 2 : t.startsWith('MISS') ? -2 : 0;
-      this.fire(mod, t.startsWith('CRITICAL'));
-    } else if (st === 'nav') this.charge();
+      this.aimGun(mod, t.startsWith('CRITICAL'));
+    } else if (st === 'nav') this.chargeRoll();
     this.closeConsole();
   }
   private settings() {
@@ -326,7 +478,7 @@ export class Ship {
     if (!show) { this.fx.className = 'hidden'; this.seen = ''; return; }
     const key = `${s.phase}:${s.t}`; if (key === this.seen) return; this.seen = key;
     const glitch = s.cfg.glitch; const since = Date.now() - (s.t || Date.now());
-    const cryo = () => { if (this.fx.className !== 'cryo') sfx('cryo'); this.fx.className = 'cryo'; this.fx.innerHTML = glitch ? '<b>CRYOSLEEP ENGAGED</b><small>ELAPSED TIME: ERR</small>' : `<b>JUMP COMPLETE</b><small>ARRIVAL: ${esc((s.cfg.dest || 'DESTINATION').toUpperCase())}</small>`; };
+    const cryo = () => { if (this.fx.className !== 'cryo') sfx('cryo'); this.fx.className = 'cryo'; this.fx.innerHTML = glitch ? '<b>CRYOSLEEP ENGAGED</b><small>ELAPSED TIME: ERR</small>' : `<b>JUMP COMPLETE</b><small>ARRIVAL: ${esc((DESTS[s.jump?.dest || ''] || s.cfg.dest || 'DESTINATION').toUpperCase())}</small>`; };
     if (s.phase === 'cryo' || since > 6000) { cryo(); return; }
     this.fx.className = 'warp'; this.fx.innerHTML = '<b>JUMP DRIVE ENGAGED</b>'; sfx('warp');
     if (glitch) setTimeout(() => { if (this.fx.className === 'warp') { this.fx.className = 'warp tear'; this.fx.innerHTML = '<b>● NAV FAULT</b>'; sfx('glitch'); } }, Math.max(0, 1900 - since));

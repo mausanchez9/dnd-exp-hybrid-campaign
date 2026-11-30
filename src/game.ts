@@ -20,7 +20,7 @@ export class Game {
   sprites: Record<string, SpriteSet> = {};
   me!: PlayerState; save!: Save; players: Record<string, PlayerState> = {}; world: World;
   hover?: Hex; preview: Hex[] = []; tracer = new Graphics(); loading = false; lastDice = 0; lastFx = 0; aiBusy = false;
-  throwing: ItemInst | null = null; private wasFight = false; pending: (() => void) | null = null; private lastTurnKey = ''; private seenDmg = new Set<string>();
+  throwing: ItemInst | null = null; private wasFight = false; pending: (() => void) | null = null; private lastTurnKey = ''; private teamKey = ''; private seenDmg = new Set<string>();
   fogDM = false; secret = false; logs: LogEntry[] = [];
   /** DM: unidad enemiga seleccionada ('e:guard1'); clic derecho la mueve o ataca con ella */
   sel?: string; private selTurnKey = '';
@@ -186,6 +186,11 @@ export class Game {
     for (const [k, c] of Object.entries(w.dmcmd?.[this.net.uid] || {})) {
       if (this.seenDmg.has(k)) continue; this.seenDmg.add(k); this.net.setWorld(`dmcmd/${this.net.uid}/${k}`, null); this.applyDmCmd(c);
     }
+    // los Ecos: alertas camufladas como errores del sistema (solo las ve el jugador elegido)
+    if (w.echoes?.uid === this.net.uid) for (const [k, m] of Object.entries(w.echoes.alerts || {})) {
+      if (this.seenDmg.has(k)) continue; this.seenDmg.add(k); this.net.setWorld(`echoes/alerts/${k}`, null); UI.sysAlert(m.text);
+    }
+    UI.echoWidget(this);
     for (const [k, m] of Object.entries(w.whisper?.[this.net.uid] || {})) {
       if (this.seenDmg.has(k)) continue; this.seenDmg.add(k); this.net.setWorld(`whisper/${this.net.uid}/${k}`, null); UI.whisper(m.text);
     }
@@ -200,7 +205,7 @@ export class Game {
       if (e.map !== b.data.id) { this.removeActor(id); continue; }
       const h = b.map.get(e.q, e.r); if (!h) continue;
       const d = ENEMIES[e.kind];
-      const a = this.addActor(id, d.sprite, h, this.dm ? `${enemyTag(e.id)} · ${d.name}` : d.name, 'enemy');
+      const a = this.addActor(id, d.sprite, h, (this.dm ? `${enemyTag(e.id)} · ${d.name}` : d.name) + (e.surrendered ? ' · SURRENDERED' : ''), 'enemy');
       if (a.hex !== h && !a.moving) { const p = b.map.path(a.hex, h); if (p.length > 1 && p.length < 40) a.walk(p); else { a.hex = h; a.place(h.x, h.y); } }
       if (!a.moving) a.dir = e.dir;
       a.setDead(!!e.dead, a.animT === 0);
@@ -226,10 +231,26 @@ export class Game {
       a.view.visible = vis; a.label.style.display = vis && !this.isDead(a.id) ? '' : 'none'; a.label.classList.toggle('sel', a.id === this.sel);
       a.label.style.left = `${Math.round(a.view.x - b.camX)}px`; a.label.style.top = `${Math.round(a.view.y - b.camY) - 64}px`;
     }
-    b.sort();
+    b.sort(); this.updateTeamClock();
     const mine = b.actors.get(this.myId());
     if (mine && b.follow) b.centerOn(mine.view.x, mine.view.y);
     this.drawOverlay();
+  }
+  private clockEl?: HTMLElement; private clockTxt = '';
+  /** franja arriba del tablero: fase de equipo con su reloj, o el enemigo que actúa */
+  updateTeamClock() {
+    if (!this.clockEl) { this.clockEl = document.createElement('div'); this.clockEl.id = 'teamclock'; document.getElementById('stage')!.appendChild(this.clockEl); }
+    const c = this.combat(); let t = '', cls = '';
+    if (c && c.map === this.board?.data.id) {
+      if (c.phase === 'team') {
+        const left = Math.max(0, Math.ceil(((c.deadline || 0) - Date.now()) / 1000)); const n = Object.keys(c.pap || {}).length; const d = Object.keys(c.done || {}).filter((k) => c.done![k]).length;
+        t = `ROUND ${c.round} · TEAM PHASE · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} · ${d}/${n} READY${this.myTurn() ? ` · YOU: ${this.apOf(this.myId())} AP` : ''}`; cls = left <= 15 ? 'team hurry' : 'team';
+      } else { t = `ROUND ${c.round} · ENEMY PHASE · ${this.entityName(c.order[c.turn] || '')}`; cls = 'enemy'; }
+      if (c.map === 'blockc' && c.round >= 4 && c.round <= 6) { t += ` · LOCKDOWN IN ${7 - c.round}`; cls += ' hurry'; }
+      if (c.map === 'blockc' && this.world.sealed?.blockc?.west) t += ' · WEST DOOR SEALED';
+    }
+    const k = t + cls; if (k === this.clockTxt) return; this.clockTxt = k;
+    this.clockEl.textContent = t; this.clockEl.className = t ? cls : 'hidden';
   }
   drawOverlay() {
     const b = this.board!, g = b.overlay; g.clear(); const mine = b.actors.get(this.myId()); const c = this.combat();
@@ -237,18 +258,19 @@ export class Game {
     if (here) {
       // casillas alcanzables con los AP restantes (solo en mi turno)
       if (this.myTurn() && mine && !mine.moving) {
-        const reach = this.reachable(mine.hex, Math.floor(c!.ap / this.moveCost()));
+        const reach = this.reachable(mine.hex, Math.floor(this.apOf(this.myId()) / this.moveCost()));
         for (const h of reach) g.poly(h.poly.flat()).fill({ color: 0x43b7c7, alpha: 0.07 }).stroke({ color: 0x43b7c7, alpha: 0.25, width: 1 });
       }
       // marca del turno actual
-      const cur = b.actors.get(c!.order[c!.turn]); if (cur) g.poly(cur.hex.poly.flat()).stroke({ color: c!.order[c!.turn].startsWith('e:') ? 0xff5847 : 0xffdb73, alpha: 0.9, width: 1 });
+      if (c!.phase === 'team') { for (const a of b.actors.values()) if (this.canAct(a.id)) g.poly(a.hex.poly.flat()).stroke({ color: 0xffdb73, alpha: 0.9, width: 1 }); }
+      else { const cur = b.actors.get(c!.order[c!.turn]); if (cur) g.poly(cur.hex.poly.flat()).stroke({ color: 0xff5847, alpha: 0.9, width: 1 }); }
     }
     // DM: unidad seleccionada (pulso ámbar), su alcance y su ruta
     const su = this.dm && this.sel ? b.actors.get(this.sel) : undefined;
     if (su && !this.isDead(su.id)) {
       const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 160);
       g.poly(su.hex.poly.flat()).fill({ color: 0xffdb73, alpha: 0.12 + 0.2 * pulse }).stroke({ color: 0xffdb73, alpha: 0.65 + 0.35 * pulse, width: 2 });
-      const unitTurn = here && c!.order[c!.turn] === su.id;
+      const unitTurn = here && this.curId(c!) === su.id;
       if (unitTurn && !su.moving) for (const h of this.reachable(su.hex, c!.ap, su.id)) g.poly(h.poly.flat()).fill({ color: 0xff5847, alpha: 0.06 }).stroke({ color: 0xff5847, alpha: 0.22, width: 1 });
       const victim = this.hover && this.actorAt(this.hover, (a) => a.id.startsWith('p:') && a.id !== this.myId() && !this.isDead(a.id));
       if (victim) g.moveTo(su.view.x, su.view.y - 24).lineTo(victim.view.x, victim.view.y - 24).stroke({ color: 0xff5847, alpha: 0.8, width: 1 });
@@ -260,13 +282,18 @@ export class Game {
       }
     } else if (mine && !mine.moving && this.hover && !this.throwing) {
       if (!this.preview.length || this.preview[0] !== mine.hex) this.preview = this.hover.b ? [] : this.pathFor(mine.hex, this.hover, this.myId());
-      const lim = here && this.myTurn() ? Math.floor(c!.ap / this.moveCost()) : here && !this.dm ? 0 : 99;
+      const lim = here && this.myTurn() ? Math.floor(this.apOf(this.myId()) / this.moveCost()) : here && !this.dm ? 0 : 99;
       this.preview.slice(1).forEach((h, i) => g.poly(h.poly.flat()).fill({ color: i < lim ? 0x43b7c7 : 0xff5847, alpha: 0.18 }).stroke({ color: i < lim ? 0x8fd3dc : 0xff5847, alpha: 0.55, width: 1 }));
     }
     // granada: casillas que alcanza la explosión (rojo si no se puede lanzar ahí)
     if (this.throwing && this.hover && mine) {
       const from = this.hexOf(this.myId())!; const ok = hexDist(from, this.hover) <= 6 && b.los(from.wx, from.wy, this.hover.wx, this.hover.wy);
       for (const h of b.map.hexes) if (hexDist(h, this.hover) <= 1 && b.los(this.hover.wx, this.hover.wy, h.wx, h.wy)) g.poly(h.poly.flat()).fill({ color: ok ? 0xff7a0d : 0xff5847, alpha: ok ? 0.28 : 0.12 }).stroke({ color: ok ? 0xffb15a : 0xff5847, alpha: 0.7, width: 1 });
+    }
+    // zonas marcadas por el dron (parpadean)
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 120);
+    for (const [mid, m] of Object.entries(this.world.marks || {})) if (m && m.map === b.data.id && !this.isDead('e:' + mid)) for (const [q, r] of m.hexes) {
+      const h = b.map.get(q, r); if (h) g.poly(h.poly.flat()).fill({ color: 0xff2a1a, alpha: 0.18 + 0.22 * pulse }).stroke({ color: 0xff5847, alpha: 0.9, width: 1 });
     }
     if (this.hover) g.poly(this.hover.poly.flat()).stroke({ color: this.hover.b ? 0xff5847 : 0xffdb73, alpha: 0.9, width: 1 });
     if (mine) g.poly(mine.hex.poly.flat()).stroke({ color: 0x8fd3dc, alpha: 0.6, width: 1 });
@@ -370,7 +397,7 @@ export class Game {
     const b = this.board!, mine = b.actors.get(this.myId())!; if (mine.moving) return;
     let p = this.pathFor(mine.hex, h, this.myId()); if (p.length < 2) return;
     const c = this.combat();
-    if (c && c.map === b.data.id && !this.dm) { const steps = Math.floor(c.ap / this.moveCost()); if (steps <= 0) return this.localLog('> No AP left. End your turn.'); p = p.slice(0, steps + 1); }
+    if (c && c.map === b.data.id && !this.dm) { const steps = Math.floor(this.apOf(this.myId()) / this.moveCost()); if (steps <= 0) return this.localLog('> No AP left. End your turn.'); p = p.slice(0, steps + 1); }
     if (weight(this.save.inv) > carryMax(this.sheet, this.save.inv) * 2) return this.localLog('> Overloaded. You cannot move.');
     mine.stepMs = weight(this.save.inv) > carryMax(this.sheet, this.save.inv) ? 520 : 330;
     mine.walk(p); this.me.moving = true;
@@ -381,7 +408,14 @@ export class Game {
     this.publish(); this.refreshFog();
     // salidas
     const b = this.board!; for (const ex of b.data.exits) if (Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && b.doorOpen[ex.door]) {
-      if (c && c.map === b.data.id) { this.localLog('> You cannot leave during combat.'); return; }
+      if (c && c.map === b.data.id) {
+        if (c.map !== 'blockc') { this.localLog('> You cannot leave during combat.'); return; }
+        // escapar del bloque C: sales del combate
+        const me = this.myId();
+        this.net.setWorld('combat/order', c.order.filter((x) => x !== me)); this.net.setWorld(`combat/pap/${me}`, null); this.net.setWorld(`combat/done/${me}`, null);
+        this.net.setWorld('combat/escaped', [...(c.escaped || []), this.sheet.name]);
+        this.net.log(`> ${this.sheet.name} breaks out of cell block C!`);
+      }
       this.board!.actors.get(this.myId())!.stop(); this.enterMap(ex.to, undefined, ex.spawn); return;
     }
   }
@@ -400,6 +434,7 @@ export class Game {
   // ================================================================ puertas y contenedores
   useDoor(id: string) {
     const b = this.board!; const d = b.data.doors[id]; const open = !!b.doorOpen[id];
+    if (!open && this.world.sealed?.[b.data.id]?.[id] && !this.dm) return this.localLog('> Sealed by the lockdown. Only the control room can open it now.');
     if (!open && d.locked && !this.unlocked(id) && !this.dm) {
       if (this.dm) return this.setDoor(id, true, `> DM unlocks ${d.label || 'the door'}.`);
       if (d.locked === 'dm') return this.localLog(`> ${d.label || 'Door'} is locked from the control room.`);
@@ -474,13 +509,25 @@ export class Game {
 
   // ================================================================ combate
   combat(): CombatState | null { const c = this.world.combat; return c && c.active ? c : null; }
-  myTurn() { const c = this.combat(); return !!c && c.order[c.turn] === this.myId() && !this.save.body.dead; }
+  /** quién tiene el turno: 'TEAM' en la fase de equipo, o el id del enemigo */
+  curId(c: CombatState) { return c.phase === 'team' ? 'TEAM' : c.order[c.turn] || ''; }
+  /** ¿puede actuar esta unidad ahora? */
+  canAct(id: string) {
+    const c = this.combat(); if (!c) return false;
+    if (c.phase === 'team') return id.startsWith('p:') && c.pap?.[id] !== undefined && !c.done?.[id] && !this.isDead(id);
+    return c.order[c.turn] === id;
+  }
+  apOf(id: string) { const c = this.combat(); if (!c) return 0; return c.phase === 'team' ? (c.pap?.[id] ?? 0) : c.order[c.turn] === id ? c.ap : 0; }
+  setApOf(id: string, v: number) { const c = this.combat(); if (c?.phase === 'team' && id.startsWith('p:')) this.net.setWorld(`combat/pap/${id}`, Math.max(0, v)); else this.setAP(v); }
+  myTurn() { return this.canAct(this.myId()) && !this.save.body.dead; }
   moveCost() { const z = this.save.body.zones; const leg = (zz: Zone) => (z[zz] || 0) >= this.save.body.maxhp * 0.5; return (leg('lleg') || leg('rleg') || weight(this.save.inv) > carryMax(this.sheet, this.save.inv)) ? 2 : 1; }
   spendAP(n: number, silent = false) {
     const c = this.combat(); if (!c) return true;
-    if (!this.myTurn() && !(this.dm && c.order[c.turn].startsWith('e:'))) { if (!silent) this.localLog('> Not your turn.'); return false; }
-    if (c.ap < n) { if (!silent) this.localLog(`> Needs ${n} AP (you have ${c.ap}).`); return false; }
-    this.setAP(c.ap - n); this.updateHud(); return true;
+    if (this.dm && this.curId(c).startsWith('e:')) { if (c.ap < n) return false; this.setAP(c.ap - n); return true; }
+    if (!this.myTurn()) { if (!silent) this.localLog('> Not your turn.'); return false; }
+    const ap = this.apOf(this.myId());
+    if (ap < n) { if (!silent) this.localLog(`> Needs ${n} AP (you have ${ap}).`); return false; }
+    this.setApOf(this.myId(), ap - n); this.updateHud(); return true;
   }
   // ================================================================ DM: herramientas de mesa
   /** una orden del DM para el jugador uid (la aplica el cliente de ese jugador, que es dueño de su ficha) */
@@ -507,11 +554,11 @@ export class Game {
     this.net.log('> Cell block C: all doors slide open.');
   }
   /** ¿puedo gastar n AP ahora? (fuera de combate siempre; los muertos nunca) */
-  canSpend(n: number) { if (this.save.body.dead) return false; const c = this.combat(); return !c || (this.myTurn() && c.ap >= n); }
+  canSpend(n: number) { if (this.save.body.dead) return false; const c = this.combat(); return !c || (this.myTurn() && this.apOf(this.myId()) >= n); }
   /** AP del turno actual. setWorld ya actualiza el mundo local al instante: no se vuelve a restar aquí (antes se restaba dos veces) */
   setAP(v: number) { this.net.setWorld('combat/ap', Math.max(0, v)); }
   isDead(id: string) {
-    if (id.startsWith('e:')) return !!this.world.enemies?.[id.slice(2)]?.dead;
+    if (id.startsWith('e:')) { const e = this.world.enemies?.[id.slice(2)]; return !!e?.dead || !!e?.surrendered; }
     if (id === this.myId()) return this.save.body.dead;
     return !!this.players[id.slice(2)]?.dead;
   }
@@ -522,44 +569,81 @@ export class Game {
     const w = p?.weapon ? ITEMS[p.weapon].weapon! : FISTS;
     return { name: p?.name || '?', def: (p?.def || 10) + (this.combat()?.defBonus?.[id] || 0), atk: p?.atk || 0, weapon: w, ap: p?.ap || 5, ini: p?.ini || 0, hp: p?.hp || 0, dr: p?.dr || {} };
   }
-  startCombat(reason: string) {
+  static TEAM_SECONDS = 75;
+  /** empieza un combate. Por defecto actúan primero los reclusos (fase de equipo); enemiesFirst si los sorprenden */
+  startCombat(reason: string, enemiesFirst = false) {
     const b = this.board!; if (this.combat()) return;
     const ids = [this.myId(), ...Object.values(this.players).filter((p) => p.map === b.data.id && !p.dead && !p.dm && p.uid !== this.net.uid).map((p) => 'p:' + p.uid),
       ...Object.values(this.world.enemies || {}).filter((e) => e.map === b.data.id && !e.dead).map((e) => 'e:' + e.id)].filter((id) => !(id === this.myId() && this.dm));
-    const rolls = ids.map((id) => ({ id, v: rollDice('1d20').total + this.entity(id).ini }));
-    rolls.sort((a, b) => b.v - a.v);
+    // la iniciativa solo ordena a los enemigos entre sí; los reclusos actúan juntos
+    const rolls = ids.map((id) => ({ id, v: rollDice('1d20').total + this.entity(id).ini })).sort((a, b) => b.v - a.v);
     const order = rolls.map((r) => r.id);
     this.net.log(`> COMBAT! ${reason}`);
-    this.net.log(`> Initiative: ${rolls.map((r) => `${this.entity(r.id).name} ${r.v}`).join(', ')}`);
-    const c: CombatState = { active: true, map: b.data.id, round: 1, order, turn: 0, ap: this.entity(order[0]).ap, defBonus: {} };
+    let c: CombatState = { active: true, map: b.data.id, round: 1, order, turn: 0, ap: 0, defBonus: {} };
     c.ai = !Object.values(this.players).some((p) => p.dm && p.map === b.data.id);   // sin DM en el mapa, los enemigos se mueven solos
+    c = enemiesFirst ? this.firstEnemyTurn({ ...c, phase: 'enemy', turn: -1 }) : this.teamPhase(c);
     this.net.setWorld('combat', c);
   }
-  endCombat(msg = '> Combat over.') { this.net.setWorld('combat', null); this.net.log(msg); }
-  endTurn() {
-    const c = this.combat(); if (!c) return;
-    const cur = c.order[c.turn]; const defBonus = { ...c.defBonus, [cur]: Math.floor(c.ap / 2) };
-    let turn = c.turn, round = c.round;
-    for (let i = 0; i < c.order.length; i++) { turn = (turn + 1) % c.order.length; if (turn === 0) round++; if (!this.isDead(c.order[turn])) break; }
-    const next = c.order[turn]; let ap = this.entity(next).ap;
-    const stun = next.startsWith('e:') ? this.world.enemies[next.slice(2)]?.stun : (next === this.myId() ? this.save.body.stun : this.players[next.slice(2)]?.stun);
-    if (stun) { ap = 0; this.net.log(`> ${this.entity(next).name} is stunned and loses the turn.`); if (next.startsWith('e:')) this.net.setWorld(`enemies/${next.slice(2)}/stun`, false); }
-    defBonus[next] = 0;
-    if (next.startsWith('e:')) {
-      const e = this.world.enemies[next.slice(2)];
+  /** fase de equipo: cada recluso vivo recibe sus AP y 75 s */
+  teamPhase(c: CombatState): CombatState {
+    const pap: Record<string, number> = {}; const defBonus = { ...c.defBonus };
+    for (const id of c.order) if (id.startsWith('p:') && !this.isDead(id)) { pap[id] = this.entity(id).ap; defBonus[id] = 0; }
+    this.net.log(`> TEAM PHASE · round ${c.round}: all inmates act, in any order (${Game.TEAM_SECONDS} s).`);
+    return { ...c, phase: 'team', turn: -1, ap: 0, pap, done: {}, defBonus, deadline: Date.now() + Game.TEAM_SECONDS * 1000 };
+  }
+  /** ¿terminaron todos los reclusos de la fase? (muertos y desconectados cuentan como listos) */
+  teamFinished(c: CombatState) {
+    return Object.keys(c.pap || {}).every((id) => c.done?.[id] || this.isDead(id) || (id !== this.myId() && !this.players[id.slice(2)]));
+  }
+  /** pasa a la fase enemiga: quien no terminó se cubre (+2 DEF) */
+  enemyPhase(c: CombatState): CombatState {
+    const defBonus = { ...c.defBonus }; const slow: string[] = [];
+    for (const id of Object.keys(c.pap || {})) if (!c.done?.[id] && !this.isDead(id)) { defBonus[id] = Math.max(defBonus[id] || 0, 2); slow.push(this.entity(id).name); }
+    if (slow.length) this.net.log(`> Time! ${slow.join(', ')} take${slow.length > 1 ? '' : 's'} cover (+2 DEF).`);
+    return this.firstEnemyTurn({ ...c, defBonus, phase: 'enemy', turn: -1 });
+  }
+  /** desde c.turn, el siguiente enemigo vivo; si no queda ninguno, nueva ronda (fase de equipo) */
+  firstEnemyTurn(c: CombatState): CombatState {
+    for (let t = c.turn + 1; t < c.order.length; t++) {
+      const id = c.order[t]; if (!id.startsWith('e:') || this.isDead(id)) continue;
+      const e = this.world.enemies[id.slice(2)]; let ap = this.entity(id).ap; const defBonus = { ...c.defBonus, [id]: 0 };
+      if (e?.stun) { ap = 0; this.net.log(`> ${this.entity(id).name} is stunned and loses the turn.`); this.net.setWorld(`enemies/${e.id}/stun`, false); }
       if (e && e.bleed && !e.dead) {
         const hp = e.hp - e.bleed; const dead = hp <= 0;
-        this.net.setWorld(`enemies/${e.id}`, { ...e, hp: Math.max(0, hp), dead });
+        this.net.setWorld(`enemies/${e.id}`, { ...e, hp: Math.max(0, hp), dead, stun: false });
         this.net.log(`> ${ENEMIES[e.kind].name} bleeds (-${e.bleed})${dead ? ' and goes down.' : '.'}`);
+        if (dead) continue;
       }
+      return { ...c, phase: 'enemy', turn: t, ap, defBonus };
     }
-    const nc: CombatState = { ...c, turn, round, ap, defBonus };
-    // refuerzos: el sargento llega en la ronda 4 (si el combate sigue). Va dentro del mismo combate escrito:
-    // antes spawnBrann() escribía el orden y esta línea lo pisaba, y Brann nunca tenía turno
-    const final = round >= 4 && !c.brann && c.map === 'blockc' && this.board?.data.id === 'blockc' ? this.spawnBrann(nc) : nc;
-    this.net.setWorld('combat', final);
-    if (round !== c.round) this.net.log(`> Round ${round}.`);
+    // ronda nueva. Refuerzos: el sargento llega en la ronda 4 si el combate sigue en el bloque C
+    const round = c.round + 1; this.net.log(`> Round ${round}.`);
+    let nc: CombatState = { ...c, round };
+    if (round >= 4 && !c.brann && c.map === 'blockc' && this.board?.data.id === 'blockc') nc = this.spawnBrann(nc);
+    // bloqueo del bloque C: alarma en la ronda 4, la puerta oeste se sella al empezar la 7
+    if (c.map === 'blockc' && round === 4) this.net.log('> ALARM: "LOCKDOWN IN THREE MINUTES." The west door will seal at the end of round 6. GET OUT.');
+    if (c.map === 'blockc' && round === 7 && !this.world.sealed?.blockc?.west) {
+      this.net.setWorld('doors/blockc/west', { open: false }); this.net.setWorld('sealed/blockc/west', true);
+      this.net.log('> The west door slams shut and seals. Whoever is still in cell block C is trapped.');
+    }
+    return this.teamPhase(nc);
   }
+  endCombat(msg = '> Combat over.') { this.net.setWorld('combat', null); this.net.log(msg); }
+  /** termina mi parte de la fase de equipo, o el turno del enemigo actual */
+  endTurn() {
+    const c = this.combat(); if (!c) return;
+    if (c.phase === 'team') {
+      const id = this.myId(); if (!this.canAct(id)) return;
+      const nc: CombatState = { ...c, done: { ...c.done, [id]: true }, defBonus: { ...c.defBonus, [id]: Math.floor(this.apOf(id) / 2) } };
+      if (this.teamFinished(nc)) return this.net.setWorld('combat', this.enemyPhase(nc));
+      this.net.setWorld(`combat/done/${id}`, true); this.net.setWorld(`combat/defBonus/${id}`, nc.defBonus[id]);
+      const left = Object.keys(c.pap || {}).filter((x) => !nc.done![x] && !this.isDead(x)).length;
+      this.localLog(`> You are done. Waiting for ${left} inmate${left === 1 ? '' : 's'}.`); return;
+    }
+    this.net.setWorld('combat', this.firstEnemyTurn(c));
+  }
+  /** DM o reloj: cierra la fase de equipo */
+  forceTeamEnd() { const c = this.combat(); if (c?.phase === 'team') this.net.setWorld('combat', this.enemyPhase(c)); }
   /** el sargento entra por la puerta oeste; devuelve el combate con Brann al final del orden (quien llama lo escribe) */
   spawnBrann(c: CombatState): CombatState {
     const b = this.board!; const cur = this.world.enemies?.brann;
@@ -576,32 +660,38 @@ export class Game {
   /** vigila el combate: sangrado al empezar mi turno, IA de enemigos, fin del combate */
   combatWatch() {
     const c = this.combat(); const b = this.board; if (!c || !b) { this.aiBusy = false; return; }
-    const cur = c.order[c.turn]; const key2 = `${c.round}:${c.turn}`;
-    if (cur === this.myId() && this.lastTurnKey !== key2) {
+    const cur = this.curId(c); const key2 = `${c.round}:${c.phase}:${c.turn}`;
+    if (c.phase === 'team' && c.pap?.[this.myId()] !== undefined && this.lastTurnKey !== key2) {
       this.lastTurnKey = key2;
       if (this.save.body.bleed) { this.save.body.hp -= this.save.body.bleed; this.net.log(`> ${this.sheet.name} bleeds (-${this.save.body.bleed}).`); if (this.save.body.hp <= 0) this.die(); this.persist(); }
       if (this.save.body.dead) return this.endTurn();
-      if (this.save.body.stun) { this.save.body.stun = false; this.persist(); return this.endTurn(); }
-      this.localLog(`> YOUR TURN. ${c.ap} AP.`);
+      if (this.save.body.stun) { this.save.body.stun = false; this.persist(); this.net.log(`> ${this.sheet.name} is stunned and loses the round.`); return this.endTurn(); }
+      this.localLog(`> TEAM PHASE. You have ${this.apOf(this.myId())} AP. END TURN when you are done.`); sfx('beep');
     }
     if (c.map !== b.data.id) return;   // el control de enemigos solo corre en el tablero del combate
     // reclusos que llegan al mapa con el combate empezado entran al final del orden
     if (this.controllerOfEnemies()) {
       const late = Object.values(this.players).filter((p) => p.map === c.map && !p.dm && !p.dead && !p.aboard && !c.order.includes('p:' + p.uid)).map((p) => 'p:' + p.uid);
-      if (late.length) { this.net.setWorld('combat/order', [...c.order, ...late]); this.net.log(`> ${late.map((id) => this.entity(id).name).join(', ')} join${late.length > 1 ? '' : 's'} the fight.`); }
+      if (late.length) {
+        this.net.setWorld('combat/order', [...c.order, ...late]);
+        if (c.phase === 'team') for (const id of late) this.net.setWorld(`combat/pap/${id}`, this.entity(id).ap);
+        this.net.log(`> ${late.map((id) => this.entity(id).name).join(', ')} join${late.length > 1 ? '' : 's'} the fight.`);
+      }
+      // reloj de la fase de equipo, y reclusos desconectados
+      if (c.phase === 'team' && this.teamKey !== key2 && ((c.deadline && Date.now() > c.deadline) || this.teamFinished(c))) { this.teamKey = key2; return this.forceTeamEnd(); }
     }
     // fin: sin enemigos vivos en el combate
     const alive = c.order.filter((id) => id.startsWith('e:') && !this.isDead(id));
     const playersAlive = c.order.filter((id) => id.startsWith('p:') && !this.isDead(id));
     const controller = this.controllerOfEnemies();
-    if (controller && (!alive.length || !playersAlive.length)) return this.endCombat(alive.length ? '> All inmates are down.' : '> Combat over. The block falls silent.');
+    if (controller && (!alive.length || !playersAlive.length)) return this.endCombat(!alive.length ? '> Combat over. The block falls silent.' : c.escaped?.length ? `> The inmates are out of cell block C (${c.escaped.join(', ')}).` : '> All inmates are down.');
     if (this.dm && cur.startsWith('e:') && this.selTurnKey !== key2) { this.selTurnKey = key2; if (!this.isDead(cur)) this.selectUnit(cur, true); }
     if (cur.startsWith('e:') && controller && !this.aiBusy) {
       if (this.isDead(cur)) return this.endTurn();
-      if (c.ai || !this.dm) { this.aiBusy = true; this.enemyAI(cur).finally(() => (this.aiBusy = false)); }
+      const auto = !!ENEMIES[this.world.enemies[cur.slice(2)]?.kind]?.telegraph;
+      if (c.ai || !this.dm || auto) { this.aiBusy = true; (auto ? this.droneAI(cur) : this.enemyAI(cur)).finally(() => (this.aiBusy = false)); }
     }
-    // jugador desconectado: se salta su turno
-    if (cur.startsWith('p:') && cur !== this.myId() && controller && !this.players[cur.slice(2)]) this.endTurn();
+
   }
   controllerOfEnemies() {
     // el DM controla a los enemigos si está en el mapa del combate; si no, el jugador de ese mapa con el uid menor
@@ -614,7 +704,7 @@ export class Game {
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const b = this.board!; await sleep(500);
     for (let guard = 0; guard < 8; guard++) {
-      const c = this.combat(); if (!c || c.order[c.turn] !== id) return;
+      const c = this.combat(); if (!c || c.phase === 'team' || c.order[c.turn] !== id) return;
       const e = this.world.enemies[id.slice(2)]; const d = ENEMIES[e.kind]; const me = b.map.get(e.q, e.r)!;
       const targets = Object.values(this.players).concat(this.dm ? [] : [this.me]).filter((p) => p.map === b.data.id && !p.dead && !p.dm)
         .map((p) => ({ id: 'p:' + p.uid, h: b.map.get(p.q, p.r)! })).filter((t) => t.h);
@@ -634,8 +724,58 @@ export class Game {
     }
     this.endTurn();
   }
+  /** dron: dispara a la zona que marcó en su turno anterior y marca una nueva (cono de 3 casillas hacia su objetivo) */
+  async droneAI(id: string) {
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const b = this.board!; await sleep(500);
+    let c = this.combat(); if (!c || c.phase === 'team' || c.order[c.turn] !== id) return;
+    const eid = id.slice(2); const d = ENEMIES[this.world.enemies[eid].kind];
+    const players = () => Object.values(this.players).concat(this.dm ? [] : [this.me]).filter((p) => p.map === b.data.id && !p.dead && !p.dm)
+      .map((p) => ({ id: 'p:' + p.uid, h: b.map.get(p.q, p.r)! })).filter((t) => t.h);
+    const mark = this.world.marks?.[eid];
+    if (mark && mark.map === b.data.id) {
+      const hit = new Set(mark.hexes.map(([q, r]) => key(q, r)));
+      const victims = [...new Map(players().filter((t) => hit.has(key(t.h.q, t.h.r))).map((t) => [t.id, t])).values()];
+      this.net.setWorld(`marks/${eid}`, null);
+      if (!victims.length) this.net.log(`> ${d.name} sweeps the marked zone: nobody there.`);
+      for (const v of victims.slice(0, 2)) { this.net.setWorld('combat/ap', d.weapon.ap); await sleep(50); this.resolveAttack(id, v.id, null); await sleep(800); }
+      this.net.setWorld('combat/ap', d.ap - d.weapon.ap);
+    }
+    // acercarse al objetivo más cercano y marcar
+    c = this.combat(); if (!c) return; let e = this.world.enemies[eid]; let me = b.map.get(e.q, e.r)!;
+    const ts = [...new Map(players().map((t) => [t.id, t])).values()].sort((a, b2) => hexDist(me, a.h) - hexDist(me, b2.h));
+    if (ts.length) {
+      const t = ts[0];
+      if (hexDist(me, t.h) > d.weapon.range) {
+        const p = b.map.path(me, t.h, this.occupied(id)); const steps = Math.min(c.ap, Math.max(0, p.length - 1 - d.weapon.range));
+        if (steps > 0) { const dest = p[steps]; this.net.setWorld(`enemies/${eid}`, { ...e, q: dest.q, r: dest.r, dir: facing(dest.wx - me.wx, dest.wy - me.wy) }); await sleep(steps * 300 + 200); }
+        e = this.world.enemies[eid]; me = b.map.get(e.q, e.r)!;
+      }
+      if (hexDist(me, t.h) <= d.weapon.range + 1 && b.los(me.wx, me.wy, t.h.wx, t.h.wy)) {
+        const near = b.map.neighbors(t.h).filter((n) => !n.solid).sort((x, y) => hexDist(me, x) - hexDist(me, y)).slice(0, 2);
+        this.net.setWorld(`marks/${eid}`, { map: b.data.id, hexes: [[t.h.q, t.h.r], ...near.map((n) => [n.q, n.r])] });
+        this.net.log(`> ${d.name} locks on: a red zone flashes on the floor. It fires there next turn.`);
+      }
+    }
+    await sleep(400); this.endTurn();
+  }
+  /** convencer a un guardia de rendirse: Persuasión 12 (10 si el dron cayó o está malherido), 3 AP, un intento por ronda */
+  talkDown(targetId: string) {
+    const c = this.combat(); const e = this.world.enemies[targetId.slice(2)]; if (!c || !e || this.isDead(targetId)) return;
+    if (c.talked?.[targetId] === c.round) return this.localLog('> Someone already tried to talk to them this round.');
+    if (!this.spendAP(3)) return;
+    this.net.setWorld(`combat/talked/${targetId}`, c.round);
+    const droneDown = Object.values(this.world.enemies).some((x) => x.kind === 'drone' && x.map === e.map && x.dead);
+    const dc = droneDown || e.hp <= e.maxhp / 2 ? 10 : 12; const name = ENEMIES[e.kind].name;
+    const ok = this.skillRoll('PERSUASION', dc, `talks to ${name}`);
+    if (!ok) return this.net.log(`> ${name}: "Shut up and get on the floor!"`);
+    this.net.setWorld(`enemies/${e.id}`, { ...e, surrendered: true });
+    this.net.log(`> ${name} lowers the weapon: "Okay... okay. I don't want to die here either." He hands over his keycard.`);
+    const card = mkItem('key_armory'); const inv = this.save.inv;
+    if (autoPlace(inv.pockets, 4, 2, card) || (packSize(inv)[0] > 0 && autoPlace(inv.pack, ...packSize(inv), card))) { this.persist(); this.inv.refresh(); this.localLog('> You got the ARMORY KEYCARD.'); }
+  }
   // ================================================================ DM: control de unidades
-  dmTurn() { const c = this.combat(); return this.dm && !!c && c.map === this.board?.data.id && c.order[c.turn].startsWith('e:'); }
+  dmTurn() { const c = this.combat(); return this.dm && !!c && c.map === this.board?.data.id && this.curId(c).startsWith('e:'); }
   entityName(id: string) { if (id.startsWith('e:')) { const e = this.world.enemies[id.slice(2)]; return e ? `${enemyTag(e.id)} ${ENEMIES[e.kind].name}` : id; } return this.entity(id).name; }
   /** unidades enemigas del mapa actual, en el orden del roster */
   units() { const b = this.board; return Object.values(this.world.enemies || {}).filter((e) => b && e.map === b.data.id).sort((p, q) => p.id.localeCompare(q.id, 'en', { numeric: true })).map((e) => 'e:' + e.id); }
@@ -651,7 +791,7 @@ export class Game {
     if (other && other.id !== this.sel) return this.selectUnit(other.id, false);
     if (!this.sel || this.isDead(this.sel) || !b.actors.has(this.sel)) return this.localLog('> Select a unit first: left-click an enemy, TAB, or the UNITS list.');
     const c = this.combat();
-    if (c && c.map === b.data.id && c.order[c.turn] !== this.sel) return this.localLog(`> It is ${this.entityName(c.order[c.turn])}'s turn, not ${this.entityName(this.sel)}'s.`);
+    if (c && c.map === b.data.id && this.curId(c) !== this.sel) return this.localLog(c.phase === 'team' ? '> Inmates are acting (team phase). Wait for the enemy phase.' : `> It is ${this.entityName(c.order[c.turn])}'s turn, not ${this.entityName(this.sel)}'s.`);
     const victim = this.actorAt(h, (a) => a.id.startsWith('p:') && a.id !== this.myId() && !this.isDead(a.id));
     if (victim) return this.aimAt(victim.id, this.sel);
     if (h.b) return this.localLog('> Blocked.');
@@ -661,7 +801,7 @@ export class Game {
     const b = this.board!, c = this.combat(); const e = this.world.enemies[id.slice(2)]; if (!e || e.dead) return;
     const from = b.map.get(e.q, e.r); if (!from) return;
     const inCombat = !!c && c.map === b.data.id;
-    if (inCombat && c!.order[c!.turn] !== id) return this.localLog(`> It is ${this.entityName(c!.order[c!.turn])}'s turn, not ${this.entityName(id)}'s.`);
+    if (inCombat && this.curId(c!) !== id) return this.localLog(c!.phase === 'team' ? '> Inmates are acting (team phase).' : `> It is ${this.entityName(c!.order[c!.turn])}'s turn, not ${this.entityName(id)}'s.`);
     let p = this.pathFor(from, h, id); if (p.length < 2) return this.localLog('> No path.');
     if (inCombat) { if (c!.ap <= 0) return this.localLog('> No AP left. SPACE ends the turn.'); p = p.slice(0, c!.ap + 1); }
     const dest = p[p.length - 1], prev = p[p.length - 2];
@@ -670,17 +810,23 @@ export class Game {
   }
   aimAt(targetId: string, attacker = this.myId()) {
     const c = this.combat(); const b = this.board!;
-    if (!c) { this.startCombat(`${this.entityName(attacker)} attacks!`); setTimeout(() => this.localLog('> Combat started. Wait for the turn.'), 50); return; }
-    if (c.order[c.turn] !== attacker) return this.localLog(attacker === this.myId() ? '> Not your turn.' : `> It is ${this.entityName(c.order[c.turn])}'s turn, not ${this.entityName(attacker)}'s.`);
+    if (!c) { this.startCombat(`${this.entityName(attacker)} attacks!`); setTimeout(() => this.localLog('> Combat started. Click the target again to attack.'), 50); return; }
+    if (!this.canAct(attacker)) return this.localLog(attacker === this.myId() ? (c.done?.[attacker] ? '> You already ended your part of this round.' : '> Not your turn.') : `> It is not ${this.entityName(attacker)}'s turn.`);
     if (this.throwing) { const th = this.hexOf(targetId); if (th) this.throwGrenade(th); return; }
     const A = this.entity(attacker), T = this.entity(targetId);
     const ah = this.hexOf(attacker), th = this.hexOf(targetId); if (!ah || !th) return;
     const dist = hexDist(ah, th);
-    if (dist > A.weapon.range) return this.localLog(`> Out of range (${dist}/${A.weapon.range} hex).`);
+    const canTalk = attacker === this.myId() && targetId.startsWith('e:') && !!ENEMIES[this.world.enemies[targetId.slice(2)]?.kind]?.talk;
+    if (dist > A.weapon.range) {
+      if (canTalk && dist <= 6 && b.los(ah.wx, ah.wy, th.wx, th.wy)) return UI.confirm(this, `${T.name} // OUT OF REACH`, `Too far to hit (${dist}/${A.weapon.range} hex).\nTry to TALK DOWN instead? (PERSUASION 12, 3 AP)`, () => this.talkDown(targetId));
+      return this.localLog(`> Out of range (${dist}/${A.weapon.range} hex).`);
+    }
     if (!b.los(ah.wx, ah.wy, th.wx, th.wy)) return this.localLog('> No line of sight.');
     const cover = A.weapon.skill === 'MELEE' ? 0 : b.coverBetween(ah.wx, ah.wy, th.wx, th.wy);
     const base = A.atk - this.limbPenalty(attacker);
-    UI.aim(this, { target: T.name, def: T.def, cover, cost: A.weapon.ap, chance: (m: number) => hitChance(base + m, T.def + cover) },
+    const talkable = attacker === this.myId() && targetId.startsWith('e:') && !!ENEMIES[this.world.enemies[targetId.slice(2)]?.kind]?.talk;
+    UI.aim(this, { target: T.name, def: T.def, cover, cost: A.weapon.ap, chance: (m: number) => hitChance(base + m, T.def + cover),
+      talk: talkable ? () => this.talkDown(targetId) : undefined },
       (zone) => this.resolveAttack(attacker, targetId, zone));
   }
   limbPenalty(id: string) {
@@ -690,8 +836,9 @@ export class Game {
   resolveAttack(attacker: string, targetId: string, zone: Zone | null) {
     const b = this.board!; const A = this.entity(attacker), T = this.entity(targetId);
     const cost = A.weapon.ap + (zone ? 1 : 0);
-    const c = this.combat(); if (!c || c.order[c.turn] !== attacker || this.isDead(targetId)) return;
-    if (c.ap < cost) return this.localLog(`> Needs ${cost} AP.`);
+    const c = this.combat(); if (!c || !this.canAct(attacker) || this.isDead(targetId)) return;
+    const apNow = this.apOf(attacker);
+    if (apNow < cost) return this.localLog(`> Needs ${cost} AP.`);
     // se vuelve a validar al disparar (entre abrir el panel y hacer clic pudo cambiar algo)
     const ah = this.hexOf(attacker), th = this.hexOf(targetId); if (!ah || !th) return;
     if (hexDist(ah, th) > A.weapon.range || !b.los(ah.wx, ah.wy, th.wx, th.wy)) return this.localLog('> No clear shot anymore.');
@@ -699,17 +846,17 @@ export class Game {
     if (attacker === this.myId() && A.weapon.mag) {
       const w = activeWeapon(this.save.inv)!; if (!w.ammo) return this.localLog('> *click* Out of ammo. Reload (R, 2 AP).'); w.ammo--; this.persist();
     }
-    if (attacker.startsWith('e:') && A.weapon.mag) { const e = this.world.enemies[attacker.slice(2)]; if (e.ammo <= 0) { this.net.setWorld(`enemies/${e.id}/ammo`, A.weapon.mag); this.setAP(c.ap - 2); this.net.log(`> ${A.name} reloads.`); return; } this.net.setWorld(`enemies/${e.id}/ammo`, e.ammo - 1); }
-    this.setAP(c.ap - cost);
+    if (attacker.startsWith('e:') && A.weapon.mag) { const e = this.world.enemies[attacker.slice(2)]; if (e.ammo <= 0) { this.net.setWorld(`enemies/${e.id}/ammo`, A.weapon.mag); this.setApOf(attacker, apNow - 2); this.net.log(`> ${A.name} reloads.`); return; } this.net.setWorld(`enemies/${e.id}/ammo`, e.ammo - 1); }
+    this.setApOf(attacker, apNow - cost);
     const cover = A.weapon.skill === 'MELEE' ? 0 : b.coverBetween(ah.wx, ah.wy, th.wx, th.wy);
     const zmod = zone ? ZONES.find((z) => z.id === zone)!.mod : 0;
-    const d20 = rollDice('1d20').total; const mod = A.atk - this.limbPenalty(attacker) + zmod; const vs = T.def + cover;
+    const d20 = rollDice('1d20').total; const mod = A.atk - this.limbPenalty(attacker) + zmod + (attacker === this.myId() ? this.takeBoost() : 0); const vs = T.def + cover;
     const hit = d20 === 20 || (d20 !== 1 && d20 + mod >= vs);
     const z: Zone = zone || (['head', 'torso', 'torso', 'torso', 'torso', 'larm', 'rarm', 'lleg', 'lleg', 'rleg'] as Zone[])[rollDice('1d10').total - 1];
     const secret = attacker.startsWith('e:') && this.secret;
     this.net.setWorld('fx', { t: Date.now(), from: [ah.q, ah.r], to: [th.q, th.r], kind: A.weapon.skill === 'MELEE' ? 'melee' : 'shot', map: b.data.id, hit, attacker, target: targetId });
     let text = `> ${A.name} → ${T.name}${zone ? ' (' + z.toUpperCase() + ')' : ''}: `;
-    if (!hit) { text += d20 === 1 ? 'FUMBLE! ' : 'MISS.'; if (d20 === 1) this.setAP(0); }
+    if (!hit) { text += d20 === 1 ? 'FUMBLE! ' : 'MISS.'; if (d20 === 1) this.setApOf(attacker, 0); }
     else {
       let dmg = rollDice(A.weapon.dmg).total; if (d20 === 20) dmg *= 2; if (z === 'head') dmg = Math.floor(dmg * 1.5);
       dmg = Math.max(1, dmg - (T.dr[z] || 0));
@@ -770,8 +917,20 @@ export class Game {
   }
 
   // ================================================================ tiradas de habilidad
-  skillRoll(skill: string, dc: number | null, what: string, secret = false) {
-    const sk = (UI.SKILL_ATTR as any)[skill]; const mod = bon(this.sheet.attrs[sk as keyof Sheet['attrs']]) + (this.sheet.skills[skill] || 0);
+  // ================================================================ los Ecos (el jugador no ve ese nombre en ningún lado)
+  /** +3 a la próxima tirada si el jugador de los Ecos lo pidió; se consume */
+  takeBoost() { const e = this.world.echoes; if (e?.uid !== this.net.uid || !e.boost) return 0; this.net.setWorld('echoes/boost', null); return 3; }
+  /** gastar resonancia: amplify = +3 a la próxima tirada · interfere = falla un sistema de la nave en la persecución */
+  spendSignal(kind: 'amplify' | 'interfere') {
+    const e = this.world.echoes; if (e?.uid !== this.net.uid || !(e.res! > 0)) return;
+    if (kind === 'interfere') { if (this.world.ship?.phase !== 'chase') return; this.ship.breakSystem(true); }
+    else { if (e.boost) return; this.net.setWorld('echoes/boost', true); }
+    this.net.setWorld('echoes/res', e.res! - 1);
+  }
+  echoSend(text: string) { const t = text.trim(); if (!t || !this.world.echoes) return; this.net.setWorld(`echoes/alerts/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, { text: t.slice(0, 200), t: Date.now() }); }
+
+  skillRoll(skill: string, dc: number | null, what: string, secret = false, extra = 0) {
+    const sk = (UI.SKILL_ATTR as any)[skill]; const mod = bon(this.sheet.attrs[sk as keyof Sheet['attrs']]) + (this.sheet.skills[skill] || 0) + extra + this.takeBoost();
     const d = rollDice('1d20').total; const ok = dc === null ? null : d === 20 || (d !== 1 && d + mod >= dc);
     this.net.log({ text: `> ${this.sheet.name} ${what}: d20 ${d} +${mod} = ${d + mod}${dc !== null ? ` vs ${dc} → ${ok ? 'SUCCESS' : 'FAIL'}` : ''}`, secret,
       dice: { d, mod, vs: dc ?? undefined, who: this.sheet.name, crit: d === 20 ? 'crit' : d === 1 ? 'fumble' : ok === false ? 'miss' : 'hit' } });
@@ -782,7 +941,7 @@ export class Game {
   updateHud() {
     const c = this.combat(); const w = activeWeapon(this.save.inv); const d = w ? ITEMS[w.id] : null;
     const here = c && this.board && c.map === this.board.data.id;
-    this.hud.set({ ap: here ? (this.myTurn() ? c!.ap : 0) : 0, apMax: 5 + bon(this.sheet.attrs.AGI), hp: this.save.body.hp, def: this.sheet.def, combat: !!here,
+    this.hud.set({ ap: here ? (this.myTurn() ? this.apOf(this.myId()) : 0) : 0, apMax: 5 + bon(this.sheet.attrs.AGI), hp: this.save.body.hp, def: this.sheet.def, combat: !!here,
       myTurn: this.myTurn(), inv: this.inv?.isOpen?.() ?? false,
       weapon: d ? { icon: d.icon, name: d.name, mode: d.weapon!.skill === 'MELEE' ? `SWING ${d.weapon!.ap}AP` : `SINGLE ${d.weapon!.ap}AP`, ammo: d.weapon!.mag ? `${w!.ammo ?? 0}/${d.weapon!.mag}` : '' } : null });
   }
@@ -815,7 +974,8 @@ export class Game {
     btn(575, 17, 625, 83, 'END TURN (SPACE) / COMBAT', () => {
       if (this.myTurn()) return this.endTurn();
       const c = this.combat();
-      if (this.dm && c && c.order[c.turn].startsWith('e:')) return this.endTurn();
+      if (this.dm && c && this.curId(c).startsWith('e:')) return this.endTurn();
+      if (this.dm && c && c.phase === 'team') return UI.confirm(this, 'END TEAM PHASE', 'Inmates who have not finished take cover (+2 DEF). Go to the enemy phase?', () => this.forceTeamEnd());
       if (this.dm && !c) return this.startCombat('The DM calls it.');
       if (!c) this.localLog('> No combat. Attack an enemy to start one.');
     });

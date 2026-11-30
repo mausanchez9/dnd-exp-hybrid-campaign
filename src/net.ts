@@ -12,8 +12,13 @@ export interface PlayerState extends Body {
   /** aspecto (sprite) del recluso */ look?: string;
 }
 export interface LogEntry { text: string; t: number; secret?: boolean; local?: boolean; dice?: { d: number; mod: number; vs?: number; who: string; crit?: string } }
-export interface EnemyState extends Body { id: string; kind: string; map: string; q: number; r: number; dir: number; ammo: number; loot?: ItemInst[]; anim?: string; animT?: number }
-export interface CombatState { active: boolean; map: string; round: number; order: string[]; turn: number; ap: number; defBonus: Record<string, number>; brann?: boolean; ai?: boolean }
+export interface EnemyState extends Body { surrendered?: boolean; id: string; kind: string; map: string; q: number; r: number; dir: number; ammo: number; loot?: ItemInst[]; anim?: string; animT?: number }
+/** combate por fases: 'team' = todos los reclusos actúan a la vez (cada uno con sus AP en pap) hasta terminar o hasta deadline;
+ * 'enemy' = los enemigos uno por uno según order/turn, con c.ap */
+export interface CombatState { active: boolean; map: string; round: number; order: string[]; turn: number; ap: number; defBonus: Record<string, number>; brann?: boolean; ai?: boolean;
+  phase?: 'team' | 'enemy'; pap?: Record<string, number>; done?: Record<string, boolean>; deadline?: number;
+  /** reclusos que salieron del mapa durante el combate (escapada); talked: enemigo → ronda del último intento de convencerlo */
+  escaped?: string[]; talked?: Record<string, number> }
 export interface DmgEvent { dmg: number; zone: Zone; bleed: number; stun: boolean; from: string; t: number }
 export interface World {
   doors: Record<string, Record<string, { open: boolean }>>;
@@ -21,6 +26,10 @@ export interface World {
   containers: Record<string, { items?: ItemInst[]; opened?: boolean }>;
   enemies: Record<string, EnemyState>;
   combat: CombatState | null;
+  /** zonas que el dron marcó para su próximo disparo */
+  marks?: Record<string, { map: string; hexes: number[][] }>;
+  /** puertas selladas por el bloqueo (solo el DM las abre) */
+  sealed?: Record<string, Record<string, boolean>>;
   fx?: { t: number; from: [number, number]; to: [number, number]; kind: string; map: string; hit?: boolean; attacker?: string; target?: string };
   /** daño pendiente para cada jugador: un evento por clave (no se pisan entre sí) */
   dmg?: Record<string, Record<string, DmgEvent>>;
@@ -33,6 +42,9 @@ export interface World {
   trades?: Record<string, Trade>;
   challenge?: Challenge | null;
   ship?: ShipState | null;
+  outcome?: Outcome | null;
+  /** jugador de los Ecos: resonancia (solo la ve él) y alertas camufladas del DM */
+  echoes?: { uid: string; res?: number; alerts?: Record<string, { text: string; t: number }>; boost?: boolean } | null;
 }
 export interface DmCmd { kind: 'heal' | 'full' | 'revive' | 'give'; n?: number; item?: string; t: number }
 /** trueque entre dos reclusos: cada lado ofrece copias de sus objetos; al estar ambos READY cada cliente aplica su lado */
@@ -43,7 +55,11 @@ export interface Trade {
   offerA?: ItemInst[]; offerB?: ItemInst[]; readyA?: boolean; readyB?: boolean; okA?: boolean; okB?: boolean; doneA?: boolean; doneB?: boolean;
   t: number; reason?: string;
 }
-export interface Challenge { active: boolean; succ: number; fail: number; done: boolean; tasks?: Record<string, boolean>; last?: string }
+export interface Challenge { active: boolean; succ: number; fail: number; done: boolean; tasks?: Record<string, boolean>; last?: string;
+  /** careful: intentos con cuidado (+2 a la tirada, la fragata gana 1 ronda) · cargo: 2 de 3 contenedores · crew: el DM abrió el ala B */
+  careful?: number; cargo?: string[]; crew?: boolean }
+/** lo que cada estación decidió en la fase de planeación de la ronda */
+export interface PlanEntry { by: string; text: string; d?: number; b?: number; dbl?: boolean; ok?: boolean }
 export type Station = 'eng' | 'comms' | 'helm' | 'gun' | 'nav';
 export interface ShipState {
   phase: 'dock' | 'chase' | 'jump' | 'jumping' | 'cryo';
@@ -54,7 +70,15 @@ export interface ShipState {
   res?: Partial<Record<Station, string>>;
   cfg: { corr: number; sec: number; dest: string; dist: string; echo: string; glitch: boolean };
   t?: number;
+  /** persecución por rondas simultáneas: cada estación planea a la vez, luego se resuelve en cascada */
+  plan?: Partial<Record<Station, PlanEntry>>; deadline?: number;
+  route?: 'debris' | 'rad' | 'void'; broken?: Partial<Record<Station, boolean>>; breaks?: number;
+  cargo?: string[]; crew?: boolean; spoofs?: number; nomiss?: boolean; hitT?: number;
+  /** salto: 2 de 4 sistemas purgados y el destino que eligió NAV */
+  purge?: string[]; jump?: { dest: string; state?: string; d?: number };
 }
+/** lo que queda para la sesión 1 */
+export interface Outcome { dest: string; state: string; purge: string[]; hull: number; max: number; damaged: boolean; cargo: string[]; crew: boolean; t: number }
 export const emptyWorld = (): World => ({ doors: {}, containers: {}, enemies: {}, combat: null });
 
 export interface Net {

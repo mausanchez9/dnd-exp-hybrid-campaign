@@ -30,13 +30,15 @@ export function confirm(_g: Game, title: string, text: string, yes: () => void) 
 }
 
 // ------------------------------------------------------------------ apuntar (disparo apuntado al estilo Fallout)
-export function aim(_g: Game, t: { target: string; def: number; cover: number; cost: number; chance: (mod: number) => number }, fire: (z: Zone | null) => void) {
+export function aim(_g: Game, t: { target: string; def: number; cover: number; cost: number; chance: (mod: number) => number; talk?: () => void }, fire: (z: Zone | null) => void) {
   const pc = (m: number) => Math.round(t.chance(m) * 100);
   const rows = ZONES.map((z) => `<button class="zonebtn" data-z="${z.id}"><span>${z.name}</span><b>${pc(z.mod)}%</b></button>`).join('');
   const el = panel(`TARGET // ${esc(t.target)}`, 320, 170, `
     <div class="aim"><div class="aimdoll"><img src="${import.meta.env.BASE_URL}ui/doll_holo.png">${rows}</div>
     <div class="aimside"><p>DEF ${t.def}${t.cover ? ` +${t.cover} COVER` : ''}</p><button class="key big fire">FIRE ${pc(0)}%<br><small>${t.cost} AP · RANDOM ZONE</small></button>
+    ${t.talk ? '<button class="key talk">TALK DOWN · 3 AP<br><small>PERSUASION 12</small></button>' : ''}
     <p class="dim">Aimed shot: +1 AP.<br>Head ×1.5 damage.<br>Legs slow, arms disarm.</p></div></div>`);
+  el.querySelector('.talk')?.addEventListener('click', () => { closeAll(); t.talk!(); });
   el.querySelector('.fire')!.addEventListener('click', () => { closeAll(); fire(null); });
   el.querySelectorAll('.zonebtn').forEach((b) => b.addEventListener('click', () => { closeAll(); fire((b as HTMLElement).dataset.z as Zone); }));
 }
@@ -139,25 +141,33 @@ Click another inmate: barter.</p>
     el.querySelector('.scr')!.innerHTML = `
       <div class="row"><button class="key cb">${c ? 'END COMBAT' : 'START COMBAT'}</button><button class="key ai">${c && c.ai ? 'ENEMY AI: ON' : 'ENEMY AI: OFF'}</button>
       <button class="key sec">${g.secret ? 'SECRET ROLLS: ON' : 'SECRET ROLLS: OFF'}</button><button class="key fog">${g.fogDM ? 'FOG: PLAYER VIEW' : 'FOG: OFF'}</button></div>
-      ${c ? `<p>ROUND ${c.round} · TURN: <b>${esc(g.entity(c.order[c.turn]).name)}</b> · ${c.ap} AP <button class="key nt">NEXT TURN</button></p>` : ''}
+      ${c ? `<p>ROUND ${c.round} · ${c.phase === 'team' ? `<b>TEAM PHASE</b> · ${Object.keys(c.done || {}).length}/${Object.keys(c.pap || {}).length} DONE` : `TURN: <b>${esc(g.entity(c.order[c.turn]).name)}</b> · ${c.ap} AP`} <button class="key nt">${c.phase === 'team' ? 'END TEAM PHASE' : 'NEXT TURN'}</button></p>` : ''}
       <h4>ENEMIES HERE</h4>${ents || '<p class="dim">none</p>'}
       <h4>INMATES</h4>${pls || '<p class="dim">none online</p>'}
       <div class="row"><button class="key cells">OPEN ALL CELLS</button><button class="key br">SPAWN BRANN</button><button class="key rs">RESET WORLD</button></div>
       ${soundRow()}
+      <h4>ECHOES <small class="dim">(secret)</small></h4>
+      <div class="row echo"><select class="eu"><option value="">— nobody —</option>${Object.values(g.players).filter((p) => !p.dm).map((p) => `<option value="${p.uid}"${g.world.echoes?.uid === p.uid ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+        <b>RES ${g.world.echoes?.res || 0}</b><button class="key er">RES +1</button>${g.world.echoes?.boost ? '<small>+3 ARMED</small>' : ''}</div>
+      <div class="row echo"><input class="ea" maxlength="200" placeholder="fake system error for them"><button class="key es">SEND ALERT</button></div>
+      ${g.world.outcome ? `<p class="dim">LAST JUMP → ${esc(g.world.outcome.dest)} · ${g.world.outcome.state.toUpperCase()} · PURGED ${g.world.outcome.purge.join(', ').toUpperCase() || '—'} · HULL ${g.world.outcome.hull}/${g.world.outcome.max}</p>` : ''}
       <div class="row"><button class="key ch">${g.world.challenge?.active ? 'RESET HANGAR CHALLENGE' : 'START HANGAR CHALLENGE'}</button><button class="key bridge">MLR-7 BRIDGE</button></div>`;
     el.querySelector('.cb')!.addEventListener('click', () => (g.combat() ? g.endCombat('> The DM ends the combat.') : g.startCombat('The DM calls it.')));
     el.querySelector('.ai')!.addEventListener('click', () => { const c = g.combat(); if (c) g.net.setWorld('combat/ai', !c.ai); });
     el.querySelector('.sec')!.addEventListener('click', () => { g.secret = !g.secret; refreshOpen(g); });
     el.querySelector('.fog')!.addEventListener('click', () => { g.fogDM = !g.fogDM; g.refreshFog(); refreshOpen(g); });
-    el.querySelector('.nt')?.addEventListener('click', () => g.endTurn());
+    el.querySelector('.nt')?.addEventListener('click', () => (g.combat()?.phase === 'team' ? g.forceTeamEnd() : g.endTurn()));
     el.querySelector('.br')!.addEventListener('click', () => { if (g.board?.data.id !== 'blockc') return; if (!g.combat()) g.startCombat('Reinforcements!'); const c = g.combat(); if (c) g.net.setWorld('combat', g.spawnBrann(c)); });
     el.querySelector('.rs')!.addEventListener('click', () => confirm(g, 'RESET WORLD', 'Close all doors, refill containers and respawn every enemy?', () => {
       const w = emptyWorld(); for (const k of Object.keys(w) as (keyof typeof w)[]) g.net.setWorld(k, (w as any)[k]);
-      g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.setWorld('challenge', null); g.net.setWorld('ship', null); g.net.setWorld('trades', null); g.net.log('> The DM resets the facility.');
+      g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.setWorld('challenge', null); g.net.setWorld('ship', null); g.net.setWorld('trades', null); g.net.setWorld('marks', null); g.net.setWorld('sealed', null); g.net.setWorld('outcome', null); g.net.log('> The DM resets the facility.');
       setTimeout(() => g.enterMap(g.board!.data.id), 300);
     }));
     bindSound(g, el); el.querySelector('.cells')!.addEventListener('click', () => g.openAllCells());
     el.querySelector('.ch')!.addEventListener('click', () => g.ship.challengeReset(!g.world.challenge?.active));
+    el.querySelector('.eu')!.addEventListener('change', (ev) => { const v = (ev.target as HTMLSelectElement).value; g.net.setWorld('echoes', v ? { uid: v, res: g.world.echoes?.uid === v ? g.world.echoes.res || 0 : 1 } : null); });
+    el.querySelector('.er')!.addEventListener('click', () => { if (g.world.echoes) g.net.setWorld('echoes/res', (g.world.echoes.res || 0) + 1); });
+    el.querySelector('.es')!.addEventListener('click', () => { const i = el.querySelector('.ea') as HTMLInputElement; if (!g.world.echoes) return g.localLog('> Pick the Echoes player first.'); g.echoSend(i.value); i.value = ''; g.localLog('> Alert sent.'); });
     el.querySelector('.bridge')!.addEventListener('click', () => { closeAll(); g.ship.toggleBridge(true); });
     el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => {
       const uid = (b as HTMLElement).dataset.p!, k = (b as HTMLElement).dataset.k!;
@@ -192,10 +202,10 @@ export function roster(g: Game) {
 export function toggleRoster() { const el = document.getElementById('roster'); if (!el) return; el.classList.toggle('min'); rosterSig = ''; const g = (window as any).nox as Game | undefined; if (g) refreshRoster(g); }
 export function refreshRoster(g: Game) {
   const el = document.getElementById('roster'); if (!el || !g.dm) return;
-  const c = g.combat(); const here = !!c && c.map === g.board?.data.id; const cur = here ? c!.order[c!.turn] : undefined;
+  const c = g.combat(); const here = !!c && c.map === g.board?.data.id; const cur = here ? g.curId(c!) : undefined;
   const rows = g.units().map((id) => {
     const e = g.world.enemies[id.slice(2)]; const d = ENEMIES[e.kind]; const pct = Math.max(0, Math.round((100 * e.hp) / e.maxhp));
-    const state = e.dead ? 'DEAD' : cur === id ? `TURN · ${c!.ap} AP` : e.stun ? 'STUNNED' : here && c!.order.includes(id) ? 'WAITING' : 'IDLE';
+    const state = e.dead ? 'DEAD' : e.surrendered ? 'SURRENDERED' : cur === id ? `TURN · ${c!.ap} AP` : here && c!.phase === 'team' ? 'WAITING · TEAM PHASE' : e.stun ? 'STUNNED' : here && c!.order.includes(id) ? 'WAITING' : 'IDLE';
     return `<button class="unit${g.sel === id ? ' sel' : ''}${cur === id ? ' turn' : ''}${e.dead ? ' dead' : ''}" data-u="${id}">`
       + `<i>${enemyTag(e.id)}</i><span>${esc(d.short)}</span><b>${e.hp}/${e.maxhp}</b><em><u style="width:${pct}%"></u></em><small>${d.wpn} · ${state}</small></button>`;
   }).join('');
@@ -238,6 +248,29 @@ function giveForm(g: Game, uid: string) {
 export function whisper(text: string) {
   const el = document.createElement('div'); el.className = 'whisper'; el.innerHTML = `<div>${esc(text)}</div><small>CLICK TO DISMISS</small>`;
   el.addEventListener('click', () => el.remove()); document.getElementById('stage')!.appendChild(el); sfx('glitch');
+}
+
+/** alerta camuflada: parece un error del sistema cualquiera */
+export function sysAlert(text: string) {
+  const el = document.createElement('div'); el.className = 'sysalert';
+  el.innerHTML = `<div class="plate">SYSTEM // ERR 0x${(Math.random() * 0xffff | 0).toString(16).toUpperCase().padStart(4, '0')}</div><p>${esc(text)}</p><small>[ ACKNOWLEDGE ]</small>`;
+  el.addEventListener('click', () => el.remove()); document.getElementById('stage')!.appendChild(el); sfx('glitch');
+  setTimeout(() => el.remove(), 12000);
+}
+/** lectura de señal: solo la ve el jugador de los Ecos */
+let echoSig = '';
+export function echoWidget(g: Game) {
+  const e = g.world.echoes; const mine = e?.uid === g.net.uid && !g.dm;
+  let el = document.getElementById('signal');
+  const sig = mine ? `${e!.res || 0}:${!!e!.boost}:${g.world.ship?.phase}` : '';
+  if (sig === echoSig && (!!el === mine)) return; echoSig = sig;
+  if (!mine) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'signal'; document.getElementById('stage')!.appendChild(el); el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    el.addEventListener('click', (ev) => { const t = (ev.target as HTMLElement).closest('[data-s]') as HTMLElement | null; if (t && !(t as HTMLButtonElement).disabled) g.spendSignal(t.dataset.s as 'amplify' | 'interfere'); }); }
+  const n = e!.res || 0; const chase = g.world.ship?.phase === 'chase';
+  el.innerHTML = `<span title="?">▒ SIGNAL ${'◆'.repeat(n)}${'◇'.repeat(Math.max(0, 3 - n))}</span>`
+    + `<button data-s="amplify"${n && !e!.boost ? '' : ' disabled'}>${e!.boost ? 'AMPLIFIED' : 'AMPLIFY'}</button>`
+    + (chase ? `<button data-s="interfere"${n ? '' : ' disabled'}>INTERFERE</button>` : '');
 }
 
 // ------------------------------------------------------------------ sonido
