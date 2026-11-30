@@ -41,7 +41,7 @@ export async function loadSprite(kind: string): Promise<{ def: SpriteDef; frames
 // ------------------------------------------------------------------ actor (jugador o enemigo)
 export class Actor {
   view = new Container(); spr: Sprite; shadow: Graphics; label = document.createElement('div');
-  hex: Hex; dir = 0; anim = 'walk'; animT = 0; moving = false; visible = true;
+  hex: Hex; dir = 0; anim = 'walk'; animT = 0; moving = false; visible = true; dead = false;
   private path: Hex[] = []; private t0 = 0; private from?: Hex; onStep?: (h: Hex) => void; onArrive?: () => void;
   stepMs = 330;
   constructor(public id: string, public sp: { def: SpriteDef; frames: Record<string, Texture[][]> }, hex: Hex, name: string, cls: string, public flying = false) {
@@ -55,9 +55,15 @@ export class Actor {
   }
   get wx() { return this.hex.wx; } get wy() { return this.hex.wy; }
   place(x: number, y: number) { this.view.position.set(Math.round(x), Math.round(y)); }
-  walk(path: Hex[]) { if (path.length < 2) return; this.path = path.slice(1); this.from = path[0]; this.t0 = performance.now(); this.moving = true; this.anim = 'walk'; }
+  walk(path: Hex[]) { if (path.length < 2 || this.dead) return; this.path = path.slice(1); this.from = path[0]; this.t0 = performance.now(); this.moving = true; this.anim = 'walk'; }
   stop() { this.path = []; this.moving = false; if (this.from) { this.hex = this.from; this.place(this.hex.x, this.hex.y); } }
-  setAnim(a: string) { if (this.sp.frames[a]) { this.anim = a; this.animT = performance.now(); } }
+  /** la muerte es un estado: mientras dead sea true ninguna otra animación la reemplaza */
+  setAnim(a: string) { if (this.dead && a !== 'death') return; if (this.sp.frames[a]) { this.anim = a; this.animT = performance.now(); } }
+  setDead(d: boolean, instant = false) {
+    if (d === this.dead) return; this.dead = d;
+    if (d) { this.path = []; this.moving = false; this.anim = 'death'; this.animT = instant ? performance.now() - 10000 : performance.now(); }
+    else { this.anim = 'walk'; }
+  }
   tick(now: number) {
     if (this.path.length && this.from) {
       const to = this.path[0]; const k = Math.min(1, (now - this.t0) / this.stepMs);
@@ -90,7 +96,7 @@ export class Board {
   visible = new Set<string>(); explored: Set<string>; fogOn = true;
   constructor(public data: MapData, tex: Record<string, Texture>) {
     this.bg = new Sprite(tex[data.bg]);
-    this.map = new HexMap(data.hexes);
+    this.map = new HexMap(data.hexes, data.walls, data.block);
     this.root.addChild(this.bg, this.overlay, this.layer, this.fogG, this.top);
     this.fogG.addChild(this.fogDim, this.fogDark);
     this.fogDark.filters = [new BlurFilter({ strength: 3, quality: 2 }), new AlphaFilter({ alpha: 0.94 })];
@@ -104,7 +110,7 @@ export class Board {
   setDoors(state: Record<string, { open: boolean }> | undefined) {
     for (const id of Object.keys(this.data.doors)) this.doorOpen[id] = !!state?.[id]?.open;
     for (const { rec, s } of this.sprites) if (rec.kind === 'door') s.visible = !this.doorOpen[rec.id.slice(5)];
-    for (const h of this.data.hexes) h.b = !!h.door && !this.doorOpen[h.door];
+    for (const h of this.data.hexes) h.b = !!h.solid || (!!h.door && !this.doorOpen[h.door]);
   }
   // ---------------- línea de visión (segmentos en coordenadas del mundo)
   sightSegs(): number[][] {
@@ -128,7 +134,11 @@ export class Board {
     if (ch) localStorage.setItem('nox-explored-' + this.data.id, JSON.stringify([...this.explored]));
     this.drawFog();
   }
+  private fogSig = '';
   drawFog() {
+    // solo se redibuja si cambió lo visible (antes en cada actualización del mundo)
+    const sig = this.fogOn ? [...this.visible].sort().join(';') + '|' + this.explored.size : 'off';
+    if (sig === this.fogSig) return; this.fogSig = sig;
     this.fogDark.clear(); this.fogDim.clear(); if (!this.fogOn) return;
     for (const h of this.data.hexes) {
       const k = key(h.q, h.r); if (this.visible.has(k)) continue;
@@ -139,12 +149,13 @@ export class Board {
   isVisible(h: Hex) { return !this.fogOn || this.visible.has(key(h.q, h.r)); }
   // ---------------- orden por profundidad
   sort() {
-    type N = { o: Container; box: number[] };
+    type N = { o: Container; box: number[]; r: { x: number; y: number; width: number; height: number } };
     const nodes: N[] = [];
-    for (const { rec, s } of this.sprites) if (s.visible) nodes.push({ o: s, box: rec.aabb });
+    // los límites en pantalla se calculan una vez por cuadro (antes, una vez por cada par: n² llamadas a getBounds)
+    for (const { rec, s } of this.sprites) if (s.visible) nodes.push({ o: s, box: rec.aabb, r: s.getBounds() });
     for (const a of this.actors.values()) {
       const p = this.screenToWorldApprox(a.view.x, a.view.y);
-      nodes.push({ o: a.view, box: [p[0] - 0.25, p[1] - 0.25, 0, p[0] + 0.25, p[1] + 0.25, 1.8] });
+      nodes.push({ o: a.view, box: [p[0] - 0.25, p[1] - 0.25, 0, p[0] + 0.25, p[1] + 0.25, 1.8], r: a.view.getBounds() });
     }
     // A delante de B si A está al este o al sur de B (cámara desde el sureste)
     const front = (A: number[], B: number[]) => {
@@ -159,7 +170,7 @@ export class Board {
     for (let i = 0; i < n; i++) visit(i);
     order.forEach((i, z) => (nodes[i].o.zIndex = z)); this.layer.sortableChildren = true; this.layer.sortChildren();
     function overlapScreen(a: N, b: N) {
-      const A = a.o.getBounds(), B = b.o.getBounds();
+      const A = a.r, B = b.r;
       return A.x < B.x + B.width && B.x < A.x + A.width && A.y < B.y + B.height && B.y < A.y + A.height;
     }
   }
@@ -185,6 +196,15 @@ export class Board {
     return this.data.hexes.filter((h) => !h.b && h.wx >= rect[0] - margin && h.wx <= rect[2] + margin && h.wy >= rect[1] - margin && h.wy <= rect[3] + margin
       && !(h.wx > rect[0] && h.wx < rect[2] && h.wy > rect[1] && h.wy < rect[3]));
   }
+  /** ¿el punto de pantalla (px del mapa) cae sobre el volumen [rect × altura]? Para hacer clic en cajas y casilleros, no solo en su piso */
+  boxHit(rect: number[], hgt: number, px: number, py: number) {
+    const pts: [number, number][] = [];
+    for (const wx of [rect[0], rect[2]]) for (const wy of [rect[1], rect[3]]) for (const wz of [0, hgt]) pts.push(this.project(wx, wy, wz));
+    return inHull(hull(pts), px, py);
+  }
+  /** casilla (aunque sea sólida) más cercana al centro de un rectángulo del mundo */
+  hexNearRect(rect: number[]) { const cx = (rect[0] + rect[2]) / 2, cy = (rect[1] + rect[3]) / 2; let best = this.map.hexes[0], bd = Infinity;
+    for (const h of this.map.hexes) { const d = (h.wx - cx) ** 2 + (h.wy - cy) ** 2; if (d < bd) { bd = d; best = h; } } return best; }
   rectAt(wx: number, wy: number, rects: number[][], m = 0.5) { return rects.findIndex((r) => wx >= r[0] - m && wx <= r[2] + m && wy >= r[1] - m && wy <= r[3] + m); }
   coverBetween(ax: number, ay: number, bx: number, by: number) {
     // media cobertura si un obstáculo bajo está en la línea cerca del objetivo
@@ -198,6 +218,18 @@ export class Board {
 }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+/** envolvente convexa (cadena monótona), en sentido antihorario */
+function hull(p: [number, number][]) {
+  const s = [...p].sort((a, b) => a[0] - b[0] || a[1] - b[1]); const cr = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: [number, number][] = [], up: [number, number][] = [];
+  for (const q of s) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of s.reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function inHull(h: [number, number][], x: number, y: number) {
+  for (let i = 0; i < h.length; i++) { const a = h[i], b = h[(i + 1) % h.length]; if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false; }
+  return h.length > 2;
+}
 function grow(p: number[][], k: number) { const cx = p.reduce((s, q) => s + q[0], 0) / p.length, cy = p.reduce((s, q) => s + q[1], 0) / p.length; return p.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]); }
 function segX(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number) {
   const d1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), d2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);

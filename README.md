@@ -16,9 +16,20 @@ Modo local (sin Firebase): código `NOX`, contraseña de DM `dm`. Varias pestañ
 3. Crear `secrets/campaignCode` y `secrets/dmPassword` a mano.
 4. Pegar la configuración web en `src/config.ts`.
 
+## Controles del DM
+- Lista **UNITS** a la derecha (U la esconde): cada enemigo con su clave (G1, G2, D1, BRANN), vida, arma y estado.
+- **Clic izquierdo** en un enemigo, en la lista o **TAB**: seleccionar (pulso ámbar).
+- **Clic derecho**: en el piso mueve a la unidad seleccionada; sobre un recluso, ataca. Fuera de combate se mueve libre.
+- En combate, al llegar el turno de un enemigo queda seleccionado solo. **ESPACIO** termina su turno.
+
 ## Desarrollo
 ```
 npm install
 npm run dev
 ```
 Cada push a `main` se publica solo en GitHub Pages.
+
+## Pruebas
+- `npm test` — colisiones: ninguna casilla caminable dentro de muros u obstáculos, nadie cruza muros, todo se alcanza desde cada celda.
+- `tests/e2e/*.py` — pruebas de navegador con Playwright (`npm run build && npx vite preview --port 4173`, luego `python3 tests/e2e/auditoria.py`).
+- `python3 tests/balance_sim.py` — simulación del primer combate (cuántas veces ganan y cuántas muere alguien).

@@ -95,17 +95,25 @@ export const LOOT: Record<string, [string, Partial<ItemInst>?][]> = {
   brann: [['rifle', { ammo: 12 }], ['key_hangar'], ['ammo556', { qty: 20 }]],
 };
 
-export interface EnemyDef { name: string; hp: number; def: number; atk: number; weapon: WeaponDef; ap: number; ini: number; sprite: string; loot: string; flying?: boolean }
+export interface EnemyDef { name: string; short: string; wpn: string; hp: number; def: number; atk: number; weapon: WeaponDef; ap: number; ini: number; sprite: string; loot: string; flying?: boolean }
+// Escena 1 es la introducción: enemigos de nivel novato. Simulado (Monte Carlo, reglas del juego, reclusos a puño limpio):
+// 5 reclusos ganan ~100% y muere alguien ~2% de las veces; 4 reclusos ~6%; 3 reclusos ~22%.
 export const ENEMIES: Record<string, EnemyDef> = {
-  guard: { name: 'LOYAL GUARD', hp: 12, def: 12, atk: 4, ap: 7, ini: 1, sprite: 'guard', loot: 'guard',
-    weapon: { dmg: '1d8', ap: 3, range: 8, mag: 6, skill: 'FIREARMS' } },
-  guard_b: { name: 'LOYAL GUARD', hp: 12, def: 12, atk: 4, ap: 7, ini: 1, sprite: 'guard', loot: 'guard_b',
-    weapon: { dmg: '1d6', ap: 3, range: 1, mag: 0, skill: 'MELEE', stun: 18 } },
-  drone: { name: 'SECURITY DRONE', hp: 8, def: 14, atk: 4, ap: 8, ini: 3, sprite: 'drone', loot: 'drone', flying: true,
-    weapon: { dmg: '1d6', ap: 3, range: 3, mag: 0, skill: 'FIREARMS', stun: 18 } },
-  brann: { name: 'SGT. BRANN', hp: 20, def: 13, atk: 5, ap: 8, ini: 2, sprite: 'brann', loot: 'brann',
-    weapon: { dmg: '1d10', ap: 4, range: 14, mag: 20, skill: 'FIREARMS', two: true } },
+  guard: { name: 'LOYAL GUARD', short: 'GUARD', wpn: 'PISTOL', hp: 10, def: 11, atk: 1, ap: 5, ini: 1, sprite: 'guard', loot: 'guard',
+    weapon: { dmg: '1d6', ap: 4, range: 8, mag: 6, skill: 'FIREARMS' } },
+  guard_b: { name: 'LOYAL GUARD', short: 'GUARD', wpn: 'BATON', hp: 10, def: 11, atk: 1, ap: 6, ini: 1, sprite: 'guard', loot: 'guard_b',
+    weapon: { dmg: '1d4', ap: 3, range: 1, mag: 0, skill: 'MELEE', stun: 19 } },
+  drone: { name: 'SECURITY DRONE', short: 'DRONE', wpn: 'TASER', hp: 6, def: 12, atk: 1, ap: 6, ini: 3, sprite: 'drone', loot: 'drone', flying: true,
+    weapon: { dmg: '1d4', ap: 3, range: 3, mag: 0, skill: 'FIREARMS', stun: 20 } },
+  brann: { name: 'SGT. BRANN', short: 'SGT. BRANN', wpn: 'RIFLE', hp: 14, def: 12, atk: 3, ap: 6, ini: 2, sprite: 'brann', loot: 'brann',
+    weapon: { dmg: '1d6', ap: 4, range: 14, mag: 20, skill: 'FIREARMS', two: true } },
 };
+
+/** etiqueta corta para que el DM distinga unidades del mismo tipo: guard1 → G1, drone1 → D1, brann → BRANN */
+export function enemyTag(id: string) { const m = id.match(/^([a-z_]+?)(\d+)$/i); return m ? m[1][0].toUpperCase() + m[2] : id.toUpperCase().slice(0, 5); }
+
+/** puños: sin arma */
+export const FISTS: WeaponDef = { dmg: '1d4', ap: 3, range: 1, mag: 0, skill: 'MELEE' };
 
 export function rollDice(expr: string, rng = Math.random): { total: number; rolls: number[] } {
   const m = expr.match(/^(\d+)d(\d+)([+-]\d+)?$/); if (!m) return { total: +expr || 0, rolls: [] };

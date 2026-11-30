@@ -125,3 +125,29 @@ body { display: flex; align-items: center; justify-content: center; }
 #dice .dl { font: 13px/12px 'VT323'; color: #8fd3dc; }
 .crt-overlay { z-index: 40; }
 .panel small { color: #6d7774; }
+
+/* ---------- DM: lista de unidades */
+#roster { position: absolute; right: 4px; top: 4px; width: 126px; z-index: 15; padding: 5px; background: linear-gradient(#3a4446, #262e31); border-radius: 6px;
+  box-shadow: inset 0 2px 0 #5b6466, inset 0 -3px 0 #15191b, 0 4px 12px #000; font: 8px 'Silkscreen'; color: #aca48d; }
+#roster .plate { display: flex; justify-content: space-between; align-items: center; font-weight: 700; letter-spacing: 1px; color: #b9b199; cursor: pointer; text-shadow: 0 1px #111; }
+#roster .plate small { color: #6e6a5c; font-weight: 400; margin-left: 4px; margin-right: auto; }
+#roster .scr { margin-top: 4px; background: #04090b; border-radius: 4px; padding: 4px; box-shadow: inset 0 0 0 2px #0b1214; max-height: 252px; overflow-y: auto;
+  background-image: repeating-linear-gradient(0deg, rgba(0,0,0,.35) 0 1px, transparent 1px 2px); }
+#roster .unit { display: grid; grid-template-columns: 22px 1fr auto; grid-template-rows: auto 3px auto; column-gap: 3px; row-gap: 1px; width: 100%; margin: 0 0 3px; padding: 2px 3px;
+  background: #071215; border: 1px solid #1f6b76; color: #8fd3dc; font: 8px 'Silkscreen'; text-align: left; cursor: pointer; }
+#roster .unit:hover { border-color: #8fd3dc; }
+#roster .unit i { grid-row: 1 / 4; align-self: center; font-style: normal; font-weight: 700; font-size: 10px; color: #d5eef2; text-align: center; }
+#roster .unit span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#roster .unit b { font-weight: 400; color: #d5eef2; }
+#roster .unit em { grid-column: 2 / 4; background: #2a1210; height: 3px; } #roster .unit em u { display: block; height: 3px; background: #ff7a5a; }
+#roster .unit small { grid-column: 2 / 4; color: #4f7680; }
+#roster .unit.turn { border-color: #ff5847; } #roster .unit.turn small { color: #ff9a7a; }
+#roster .unit.sel { border-color: #ffdb73; box-shadow: 0 0 0 1px #ffdb73, 0 0 6px rgba(255,219,115,.45); } #roster .unit.sel i { color: #ffdb73; }
+#roster .unit.dead { opacity: .4; }
+#roster .row { display: flex; gap: 3px; align-items: center; margin: 2px 0; }
+#roster .row small { color: #b9b199; }
+#roster .key { width: auto; margin: 0; padding: 0 4px; height: 16px; font-size: 7px; }
+#roster .key[disabled] { opacity: .35; cursor: default; }
+#roster .dim { margin: 3px 0 0; color: #4f7680; font: 8px/9px 'Silkscreen'; }
+#roster.min { width: auto; }
+#labels .name.sel { color: #ffdb73; text-shadow: 0 0 4px rgba(255,219,115,.7), 1px 1px #000; }

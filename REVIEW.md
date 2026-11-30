@@ -6,7 +6,7 @@ Todo corre en el sitio: https://mausanchez9.github.io/dnd-exp-hybrid-campaign/ (
 1. Pestaña 1: entra como DM (marca DM ACCESS). Pestaña 2: entra con otro nombre como recluso.
 2. El recluso aparece **dentro de su celda**. Desde la pestaña del DM, haz clic en la reja de esa celda para abrirla (las celdas solo las abre el DM, o el recluso hackeando DC 15).
 3. Con el recluso: sal al pasillo, haz clic en la **caja de suministros**, TAKE ALL, ábrelo con **I** y arrastra cosas.
-4. Haz clic en un **guardia** para empezar el combate. En el MENU del DM puedes prender la IA enemiga o mover a los enemigos tú mismo.
+4. Haz clic en un **guardia** para empezar el combate. El DM controla a los enemigos desde la lista **UNITS**: selecciona con clic izquierdo o TAB, y con **clic derecho** mueve o ataca. También puede prender la IA.
 5. Cruza la puerta oeste a la **sala de guardias** y de ahí al **hangar** (necesita la tarjeta del sargento Brann o hackear DC 15).
 
 ## Qué hay
@@ -62,3 +62,10 @@ Iniciar/terminar combate, IA enemiga, tiradas secretas, niebla, siguiente turno,
 2. ¿La regla de vida por zona (punto 1) te convence o prefieres otra?
 3. ¿El inventario se maneja cómodo con el mouse?
 4. ¿Qué es lo siguiente: diálogos y panel del DM (Fase 4), personajes, sonido, o conectar Firebase y probar con los amigos?
+
+## Cambios tras la primera prueba (30 nov)
+- **Muerte:** la animación de muerte ya no la reemplaza la de golpe.
+- **Colisiones:** ya no se camina dentro de paredes, muebles ni de una celda a otra; nadie termina encima de otro; las cajas se pueden clicar en todo su volumen.
+- **Dificultad:** enemigos de nivel novato para la introducción. Simulado: con 5 reclusos ganan casi siempre y muere alguien ~2% de las veces (antes ~79%).
+- **DM:** lista UNITS, claves G1/G2/D1, clic derecho para mover y atacar.
+- **Auditoría:** 23 hallazgos corregidos; el más grave restaba los AP dos veces (los reclusos caminaban la mitad). Detalle en la carpeta de la campaña: `08-juego-web/06-auditoria-y-ajustes.md`.

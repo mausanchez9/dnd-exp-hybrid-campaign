@@ -1,5 +1,5 @@
 // Inventario tipo Tarkov: rejillas, ranuras, contenedores compartidos. Interfaz en DOM sobre el panel renderizado.
-import { ITEMS, type ItemInst, type Sheet, bon, ZONES, type Zone } from './data';
+import { ITEMS, FISTS, type ItemInst, type Sheet, bon, ZONES, type Zone } from './data';
 
 export type SlotId = 'primary' | 'secondary' | 'melee' | 'armor' | 'back' | 'q1' | 'q2' | 'q3' | 'q4';
 export interface Inv { pockets: ItemInst[]; pack: ItemInst[]; slots: Partial<Record<SlotId, ItemInst>> }
@@ -47,11 +47,13 @@ export function armorDR(inv: Inv, zone: Zone) { const a = inv.slots.armor && ITE
 type Loc = { kind: 'pockets' | 'pack' | 'cont'; } | { kind: 'slot'; slot: SlotId };
 export interface InvUI {
   open(container?: { id: string; label: string; items: ItemInst[] }): void; close(): void; isOpen(): boolean; refresh(): void;
+  /** id del contenedor abierto */ containerId(): string | undefined;
+  /** otro jugador cambió el contenedor abierto: se muestra lo que hay ahora */ syncContainer(items: ItemInst[]): void;
 }
 interface Ctx {
   inv: () => Inv; sheet: () => Sheet; body: () => { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number };
   save: () => void; saveContainer: (id: string, items: ItemInst[]) => void; log: (t: string) => void;
-  useItem: (it: ItemInst) => void; inCombat: () => boolean; spendAP: (n: number) => boolean; enemyDef: () => number;
+  useItem: (it: ItemInst) => void; inCombat: () => boolean; spendAP: (n: number) => boolean; canSpend: (n: number) => boolean; enemyDef: () => number;
 }
 const SLOT_OK: Record<SlotId, (id: string) => boolean> = {
   primary: (i) => !!ITEMS[i].weapon && ITEMS[i].weapon!.skill === 'FIREARMS', secondary: (i) => !!ITEMS[i].weapon && ITEMS[i].weapon!.skill === 'FIREARMS' && !ITEMS[i].weapon!.two,
@@ -68,7 +70,7 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     <div class="btn done" style="left:${L.done[0]}px;top:${L.done[1]}px;width:${L.done[2] - L.done[0]}px;height:${L.done[3] - L.done[1]}px"></div>`;
   const $ = (s: string) => root.querySelector(s) as HTMLElement;
   let cont: { id: string; label: string; items: ItemInst[] } | undefined;
-  let drag: { it: ItemInst; from: Loc; el: HTMLElement; ox: number; oy: number } | null = null;
+  let drag: { it: ItemInst; from: Loc; el: HTMLElement; ox: number; oy: number; rot0: boolean } | null = null;
   let hover: ItemInst | null = null;
   const grids = $('.grids');
   const S = () => parseFloat(getComputedStyle(document.getElementById('stage')!).getPropertyValue('--s')) || 1;
@@ -135,7 +137,7 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     const pc = (a: number) => Math.round(hitChance(a, def) * 100);
     $('.stats').innerHTML = `<div>WEAPON <b>${w ? ITEMS[w.id].name : 'FISTS'}</b></div>
       <div>HIT vs DEF ${def} <b>${pc(atk)}%</b>${prev !== null && prev !== atk ? ` <em class="${prev > atk ? 'up' : 'dn'}">→ ${pc(prev)}%</em>` : ''}</div>
-      <div>DMG <b>${wd ? wd.dmg : '1d3'}</b>  AP <b>${wd ? wd.ap : 3}</b>  RANGE <b>${wd ? wd.range : 1}</b></div>
+      <div>DMG <b>${(wd || FISTS).dmg}</b>  AP <b>${(wd || FISTS).ap}</b>  RANGE <b>${(wd || FISTS).range}</b></div>
       <div>DEF <b>${sh.def}</b>  AP/TURN <b>${5 + bon(sh.attrs.AGI)}</b></div>
       <div class="${kg > max ? 'over' : ''}">CARRY <b>${kg.toFixed(1)} / ${max} KG</b>${kg > max ? ' OVERLOADED' : ''}</div>`;
   }
@@ -154,13 +156,13 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     const from = locate(it); if (!from) return;
     const r = el.getBoundingClientRect(); const s = S();
     const ghost = el.cloneNode(true) as HTMLElement; ghost.classList.add('ghost'); root.appendChild(ghost);
-    drag = { it, from, el: ghost, ox: (ev.clientX - r.left) / s, oy: (ev.clientY - r.top) / s }; (drag as any).rot0 = it.rot;
+    drag = { it, from, el: ghost, ox: (ev.clientX - r.left) / s, oy: (ev.clientY - r.top) / s, rot0: it.rot };
     const [w, h] = sizeOf(it); ghost.style.width = w * C - 2 + 'px'; ghost.style.height = h * C - 2 + 'px';
     el.style.opacity = '0.3'; move(ev);
     addEventListener('pointermove', move); addEventListener('pointerup', drop, { once: true }); addEventListener('keydown', rotKey); addEventListener('contextmenu', rotCtx);
   }
   function local(ev: PointerEvent) { const r = root.getBoundingClientRect(); const s = S(); return [(ev.clientX - r.left) / s, (ev.clientY - r.top) / s]; }
-  function move(ev: PointerEvent) { if (!drag) return; const [x, y] = local(ev); drag.el.style.left = x - drag.ox + 'px'; drag.el.style.top = y - drag.oy + 'px'; drag.el.style.position = 'absolute'; (drag as any).last = ev; }
+  function move(ev: PointerEvent) { if (!drag) return; const [x, y] = local(ev); drag.el.style.left = x - drag.ox + 'px'; drag.el.style.top = y - drag.oy + 'px'; drag.el.style.position = 'absolute'; }
   function rotate() { if (!drag) return; drag.it.rot = !drag.it.rot; const [w, h] = sizeOf(drag.it);
     drag.el.style.width = w * C - 2 + 'px'; drag.el.style.height = h * C - 2 + 'px'; const img = drag.el.querySelector('img')!; img.classList.toggle('rot', drag.it.rot);
     img.style.setProperty('--w', (drag.it.rot ? h * C - 2 : w * C - 2) + 'px'); img.style.setProperty('--h', (drag.it.rot ? w * C - 2 : h * C - 2) + 'px'); [drag.ox, drag.oy] = [drag.oy, drag.ox]; }
@@ -178,11 +180,12 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     }
     const slotEl = (document.elementsFromPoint(ev.clientX, ev.clientY).find((e) => (e as HTMLElement).dataset?.slot) as HTMLElement | undefined);
     if (slotEl) target = { kind: 'slot', slot: slotEl.dataset.slot as SlotId };
+    // en combate mover cuesta 2 AP: se comprueba ANTES de mover (antes se movía igual aunque no hubiera AP)
     const cost = ctx.inCombat() ? 2 : 0;
+    if (target && !ctx.canSpend(cost)) { it.rot = d.rot0; ctx.log(cost ? `> Moving items costs ${cost} AP, on your turn.` : '> You cannot do that now.'); render(); return; }
     const ok = target && place(it, d.from, target, gx, gy);
-    if (ok && cost && !ctx.spendAP(cost)) { undo(); }
-    if (!ok) { it.rot = (d as any).rot0 ?? it.rot; }
-    function undo() { /* sin AP: se queda donde estaba */ }
+    if (!ok) it.rot = d.rot0;
+    if (ok && cost) ctx.spendAP(cost);
     if (ok) { ctx.save(); if (cont && (d.from.kind === 'cont' || target!.kind === 'cont')) ctx.saveContainer(cont.id, cont.items); }
     void inv; render();
   }
@@ -225,7 +228,9 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
   }
   $('.done').onclick = () => ui.close();
   $('.take').onclick = () => {
-    if (!cont) return; const inv = ctx.inv(); const [pw, ph] = packSize(inv); let n = 0;
+    if (!cont) return; if (!ctx.canSpend(ctx.inCombat() ? 2 : 0)) { ctx.log('> Taking items costs 2 AP, on your turn.'); return; }
+    if (ctx.inCombat()) ctx.spendAP(2);
+    const inv = ctx.inv(); const [pw, ph] = packSize(inv); let n = 0;
     for (const it of [...cont.items]) {
       const tryPut = () => (pw && autoPlace(inv.pack, pw, ph, it)) || autoPlace(inv.pockets, 4, 2, it);
       if (tryPut()) { cont.items.splice(cont.items.indexOf(it), 1); n++; }
@@ -238,6 +243,11 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     open(c) { cont = c; open = true; root.classList.remove('hidden'); render(); },
     close() { open = false; cont = undefined; root.classList.add('hidden'); },
     isOpen: () => open, refresh() { if (open) render(); },
+    containerId: () => (open && cont ? cont.id : undefined),
+    syncContainer(items) {
+      if (!cont || drag || JSON.stringify(items) === JSON.stringify(cont.items)) return;
+      cont.items = JSON.parse(JSON.stringify(items)); render();
+    },
   };
   return ui;
 }

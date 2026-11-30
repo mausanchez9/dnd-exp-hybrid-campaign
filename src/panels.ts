@@ -1,7 +1,7 @@
 // Paneles de hardware (DOM): menú/DM, habilidades, ficha, mapa, apuntar, dados, avisos, tooltip.
 import type { Game } from './game';
 import type { Hex } from './hex';
-import { ITEMS, SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, bon, parseSheet, type Zone } from './data';
+import { SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, bon, enemyTag, parseSheet, type Zone } from './data';
 import { emptyWorld } from './net';
 
 export const SKILL_ATTR: Record<string, string> = Object.fromEntries(SKILLS.map((s) => [s[0], s[2]]));
@@ -57,8 +57,10 @@ export function tooltip(g: Game, h: Hex | undefined, x: number, y: number) {
   let txt = '', sub = '';
   const actor = [...b.actors.values()].find((a) => a.hex === h && (b.isVisible(h) || g.dm));
   if (actor && actor.id.startsWith('e:')) { const e = g.world.enemies[actor.id.slice(2)]; const d = ENEMIES[e.kind];
-    txt = d.name; sub = e.dead ? 'DEAD · LOOT' : `${hpWord(e.hp, e.maxhp)} · ATTACK`; }
-  else if (actor && actor.id.startsWith('p:') && actor.id !== g.myId()) { const p = g.players[actor.id.slice(2)]; txt = p?.name || ''; sub = p ? hpWord(p.hp, p.maxhp) : ''; }
+    if (g.dm) { txt = `${enemyTag(e.id)} · ${d.name}`; sub = e.dead ? 'DEAD' : `${e.hp}/${e.maxhp} HP · ${g.sel === actor.id ? 'SELECTED' : 'CLICK: SELECT'}`; }
+    else { txt = d.name; sub = e.dead ? 'DEAD · LOOT' : `${hpWord(e.hp, e.maxhp)} · ATTACK`; } }
+  else if (actor && actor.id.startsWith('p:') && actor.id !== g.myId()) { const p = g.players[actor.id.slice(2)]; txt = p?.name || ''; sub = p ? hpWord(p.hp, p.maxhp) : '';
+    if (g.dm && g.sel && p && !p.dead) sub += ` · R-CLICK: ${enemyTag(g.sel.slice(2))} ATTACKS`; }
   else if (h.door) { const d = b.data.doors[h.door]; txt = d.label || 'DOOR'; sub = b.doorOpen[h.door] ? 'OPEN · SHIFT+CLICK CLOSES' : d.locked && !g.unlocked(h.door) ? 'LOCKED' : 'CLOSED · OPEN'; }
   else { const ci = b.rectAt(h.wx, h.wy, b.data.containers.map((c) => c.rect), 0.7); if (ci >= 0) { txt = b.data.containers[ci].label; sub = 'OPEN · LOOK'; }
     const ex = b.data.exits.find((e) => Math.hypot(h.wx - e.at[0], h.wy - e.at[1]) < 0.9); if (ex) { txt = '→ ' + ex.label; sub = b.doorOpen[ex.door] ? 'EXIT' : 'DOOR CLOSED'; }
@@ -120,21 +122,21 @@ Right-click while dragging: rotate.</p>
   panel('DM CONSOLE', 380, 230, '', (el) => {
     const c = g.combat();
     const ents = Object.values(g.world.enemies || {}).filter((e) => e.map === g.board?.data.id)
-      .map((e) => `<div class="ent"><span>${ENEMIES[e.kind].name} <small>${e.id}</small></span><b>${e.dead ? 'DEAD' : e.hp + '/' + e.maxhp}</b><button data-e="${e.id}" data-d="-1">−</button><button data-e="${e.id}" data-d="1">+</button></div>`).join('');
+      .map((e) => `<div class="ent"><span><b>${enemyTag(e.id)}</b> ${ENEMIES[e.kind].name}</span><b>${e.dead ? 'DEAD' : e.hp + '/' + e.maxhp}</b><button data-e="${e.id}" data-d="-1">−</button><button data-e="${e.id}" data-d="1">+</button></div>`).join('');
     const pls = Object.values(g.players).filter((p) => !p.dm).map((p) => `<div class="ent"><span>${esc(p.name)}</span><b>${p.dead ? 'DEAD' : p.hp + '/' + p.maxhp}</b><small>${p.map}</small></div>`).join('');
     el.querySelector('.scr')!.innerHTML = `
-      <div class="row"><button class="key cb">${c ? 'END COMBAT' : 'START COMBAT'}</button><button class="key ai">${c && (c as any).ai ? 'ENEMY AI: ON' : 'ENEMY AI: OFF'}</button>
+      <div class="row"><button class="key cb">${c ? 'END COMBAT' : 'START COMBAT'}</button><button class="key ai">${c && c.ai ? 'ENEMY AI: ON' : 'ENEMY AI: OFF'}</button>
       <button class="key sec">${g.secret ? 'SECRET ROLLS: ON' : 'SECRET ROLLS: OFF'}</button><button class="key fog">${g.fogDM ? 'FOG: PLAYER VIEW' : 'FOG: OFF'}</button></div>
       ${c ? `<p>ROUND ${c.round} · TURN: <b>${esc(g.entity(c.order[c.turn]).name)}</b> · ${c.ap} AP <button class="key nt">NEXT TURN</button></p>` : ''}
       <h4>ENEMIES HERE</h4>${ents || '<p class="dim">none</p>'}
       <h4>INMATES</h4>${pls || '<p class="dim">none online</p>'}
       <div class="row"><button class="key br">SPAWN BRANN</button><button class="key rs">RESET WORLD</button></div>`;
     el.querySelector('.cb')!.addEventListener('click', () => (g.combat() ? g.endCombat('> The DM ends the combat.') : g.startCombat('The DM calls it.')));
-    el.querySelector('.ai')!.addEventListener('click', () => { if (g.combat()) g.net.setWorld('combat/ai', !(g.combat() as any).ai); });
+    el.querySelector('.ai')!.addEventListener('click', () => { const c = g.combat(); if (c) g.net.setWorld('combat/ai', !c.ai); });
     el.querySelector('.sec')!.addEventListener('click', () => { g.secret = !g.secret; refreshOpen(g); });
     el.querySelector('.fog')!.addEventListener('click', () => { g.fogDM = !g.fogDM; g.refreshFog(); refreshOpen(g); });
     el.querySelector('.nt')?.addEventListener('click', () => g.endTurn());
-    el.querySelector('.br')!.addEventListener('click', () => { if (g.board?.data.id === 'blockc') { if (!g.combat()) g.startCombat('Reinforcements!'); setTimeout(() => g.spawnBrann(), 200); } });
+    el.querySelector('.br')!.addEventListener('click', () => { if (g.board?.data.id !== 'blockc') return; if (!g.combat()) g.startCombat('Reinforcements!'); const c = g.combat(); if (c) g.net.setWorld('combat', g.spawnBrann(c)); });
     el.querySelector('.rs')!.addEventListener('click', () => confirm(g, 'RESET WORLD', 'Close all doors, refill containers and respawn every enemy?', () => {
       const w = emptyWorld(); for (const k of Object.keys(w) as (keyof typeof w)[]) g.net.setWorld(k, (w as any)[k]);
       g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.log('> The DM resets the facility.');
@@ -146,4 +148,39 @@ Right-click while dragging: rotate.</p>
     }));
   });
 }
-void ITEMS;
+
+// ------------------------------------------------------------------ DM: lista de unidades (siempre a la vista)
+let rosterSig = '';
+export function roster(g: Game) {
+  let el = document.getElementById('roster');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'roster'; document.getElementById('stage')!.appendChild(el);
+    el.addEventListener('click', (ev) => {
+      const t = ev.target as HTMLElement;
+      const u = t.closest('[data-u]') as HTMLElement | null; if (u) return g.selectUnit(u.dataset.u!, true);
+      if (t.closest('.et')) return g.endTurn();
+      if (t.closest('.ai')) { const c = g.combat(); if (c) g.net.setWorld('combat/ai', !c.ai); return; }
+      if (t.closest('.plate')) toggleRoster();
+    });
+    el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+  }
+  rosterSig = ''; refreshRoster(g);
+}
+export function toggleRoster() { const el = document.getElementById('roster'); if (!el) return; el.classList.toggle('min'); rosterSig = ''; const g = (window as any).nox as Game | undefined; if (g) refreshRoster(g); }
+export function refreshRoster(g: Game) {
+  const el = document.getElementById('roster'); if (!el || !g.dm) return;
+  const c = g.combat(); const here = !!c && c.map === g.board?.data.id; const cur = here ? c!.order[c!.turn] : undefined;
+  const rows = g.units().map((id) => {
+    const e = g.world.enemies[id.slice(2)]; const d = ENEMIES[e.kind]; const pct = Math.max(0, Math.round((100 * e.hp) / e.maxhp));
+    const state = e.dead ? 'DEAD' : cur === id ? `TURN · ${c!.ap} AP` : e.stun ? 'STUNNED' : here && c!.order.includes(id) ? 'WAITING' : 'IDLE';
+    return `<button class="unit${g.sel === id ? ' sel' : ''}${cur === id ? ' turn' : ''}${e.dead ? ' dead' : ''}" data-u="${id}">`
+      + `<i>${enemyTag(e.id)}</i><span>${esc(d.short)}</span><b>${e.hp}/${e.maxhp}</b><em><u style="width:${pct}%"></u></em><small>${d.wpn} · ${state}</small></button>`;
+  }).join('');
+  const min = el.classList.contains('min');
+  const sig = `${rows}|${here ? `${c!.round}:${c!.ai}:${cur}:${c!.ap}` : '-'}|${min}`;
+  if (sig === rosterSig) return; rosterSig = sig;
+  el.innerHTML = `<div class="plate">UNITS <small>[U]</small><span>${min ? '▸' : '▾'}</span></div>`
+    + (min ? '' : `<div class="scr">${rows || '<p class="dim">No enemies on this map.</p>'}`
+    + (here ? `<div class="row"><small>R${c!.round}</small><button class="key et"${cur?.startsWith('e:') ? '' : ' disabled'}>END TURN</button><button class="key ai">AI ${c!.ai ? 'ON' : 'OFF'}</button></div>` : '')
+    + `<p class="dim">L-CLICK · TAB: select<br>R-CLICK: move · attack<br>SPACE: end its turn</p></div>`);
+}

@@ -7,17 +7,23 @@ export interface Body { hp: number; maxhp: number; zones: Partial<Record<Zone, n
 export interface PlayerState extends Body {
   uid: string; name: string; dm: boolean; map: string;
   q: number; r: number; dir: number; moving: boolean; t: number;
-  def: number; ini: number; ap: number; weapon: string; atk: number; sheet?: Sheet;
+  def: number; ini: number; ap: number; weapon: string; atk: number; sheet?: Sheet; dr?: Record<string, number>;
 }
-export interface LogEntry { text: string; t: number; secret?: boolean; dice?: { d: number; mod: number; vs?: number; who: string; crit?: string } }
+export interface LogEntry { text: string; t: number; secret?: boolean; local?: boolean; dice?: { d: number; mod: number; vs?: number; who: string; crit?: string } }
 export interface EnemyState extends Body { id: string; kind: string; map: string; q: number; r: number; dir: number; ammo: number; loot?: ItemInst[]; anim?: string; animT?: number }
-export interface CombatState { active: boolean; map: string; round: number; order: string[]; turn: number; ap: number; defBonus: Record<string, number>; brann?: boolean }
+export interface CombatState { active: boolean; map: string; round: number; order: string[]; turn: number; ap: number; defBonus: Record<string, number>; brann?: boolean; ai?: boolean }
+export interface DmgEvent { dmg: number; zone: Zone; bleed: number; stun: boolean; from: string; t: number }
 export interface World {
   doors: Record<string, Record<string, { open: boolean }>>;
-  containers: Record<string, { items: ItemInst[] }>;
+  /** opened: marca que el contenedor ya se generó (Firebase borra los objetos vacíos; sin la marca un cajón vacío volvía a llenarse) */
+  containers: Record<string, { items?: ItemInst[]; opened?: boolean }>;
   enemies: Record<string, EnemyState>;
   combat: CombatState | null;
-  fx?: { t: number; from: [number, number]; to: [number, number]; kind: string; map: string };
+  fx?: { t: number; from: [number, number]; to: [number, number]; kind: string; map: string; hit?: boolean; attacker?: string; target?: string };
+  /** daño pendiente para cada jugador: un evento por clave (no se pisan entre sí) */
+  dmg?: Record<string, Record<string, DmgEvent>>;
+  spawned?: Record<string, boolean>;
+  unlocked?: Record<string, Record<string, boolean>>;
 }
 export const emptyWorld = (): World => ({ doors: {}, containers: {}, enemies: {}, combat: null });
 
@@ -80,7 +86,7 @@ class LocalNet implements Net {
   update(s: PlayerState) { this.me = clone(s); this.players[s.uid] = this.me; this.ch.postMessage({ type: 'state', state: this.me }); this.emitP(); }
   onLog(cb: (l: LogEntry[]) => void) { this.lcb.push(cb); cb(this.logs); }
   log(e: string | Omit<LogEntry, 't'>) {
-    const entry: LogEntry = typeof e === 'string' ? { text: e, t: Date.now() } : { ...e, t: Date.now() };
+    const entry: LogEntry = typeof e === 'string' ? { text: e.slice(0, 200), t: Date.now() } : { ...e, text: e.text.slice(0, 200), t: Date.now() };
     this.logs = [...this.logs, entry].slice(-60);
     localStorage.setItem('nox-log', JSON.stringify(this.logs));
     this.ch.postMessage({ type: 'log', logs: this.logs }); this.emitL();
@@ -128,7 +134,8 @@ class FirebaseNet implements Net {
   }
   log(e: string | Omit<LogEntry, 't'>) {
     const { ref, push, serverTimestamp } = this.fb;
-    const entry = typeof e === 'string' ? { text: e } : e;
+    // las reglas de la base rechazan textos de más de 200 caracteres
+    const entry = typeof e === 'string' ? { text: e.slice(0, 200) } : { ...e, text: e.text.slice(0, 200) };
     push(ref(this.db, 'log'), { ...clone(entry), t: serverTimestamp(), uid: this.uid });
   }
   onWorld(cb: (w: World) => void) {
