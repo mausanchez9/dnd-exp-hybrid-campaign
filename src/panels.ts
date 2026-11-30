@@ -111,8 +111,9 @@ export function mapPanel(g: Game) {
   const names: Record<string, string> = { blockc: 'CELL BLOCK C', guard: 'GUARD ROOM', hangar: 'HANGAR BAY' };
   panel('FACILITY MAP // TERRA PENAL', 300, 150, '', (el) => {
     const who = (m: string) => Object.values(g.players).filter((p) => p.map === m).map((p) => esc(p.name) + (p.dm ? '*' : '')).join(', ') || '—';
-    el.querySelector('.scr')!.innerHTML = Object.entries(names).map(([k, v]) => `<div class="maprow${g.board?.data.id === k ? ' here' : ''}"><b>${v}</b><span>${who(k)}</span></div>`).join('')
-      + '<p class="dim">CELL BLOCK C ⇄ GUARD ROOM ⇄ HANGAR BAY<br>Arrows/WASD pan the view · C recenters.</p>';
+    el.querySelector('.scr')!.innerHTML = Object.entries(names).map(([k, v]) => `<div class="maprow${g.board?.data.id === k ? ' here' : ''}"><b>${v}</b><span>${who(k)}</span>${g.dm && g.board?.data.id !== k ? `<button class="key go" data-map="${k}">GO</button>` : ''}</div>`).join('')
+      + `<p class="dim">CELL BLOCK C ⇄ GUARD ROOM ⇄ HANGAR BAY<br>Arrows/WASD pan the view · C recenters.${g.dm ? '<br>DM: GO jumps to that map.' : ''}</p>`;
+    el.querySelectorAll('.go').forEach((b) => b.addEventListener('click', () => { const m = (b as HTMLElement).dataset.map!; closeAll(); g.dmGoto(m); }));
   });
 }
 

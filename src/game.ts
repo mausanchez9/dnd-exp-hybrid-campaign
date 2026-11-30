@@ -400,7 +400,7 @@ export class Game {
   // ================================================================ puertas y contenedores
   useDoor(id: string) {
     const b = this.board!; const d = b.data.doors[id]; const open = !!b.doorOpen[id];
-    if (!open && d.locked && !this.unlocked(id)) {
+    if (!open && d.locked && !this.unlocked(id) && !this.dm) {
       if (this.dm) return this.setDoor(id, true, `> DM unlocks ${d.label || 'the door'}.`);
       if (d.locked === 'dm') return this.localLog(`> ${d.label || 'Door'} is locked from the control room.`);
       const card = findItem(this.save.inv, (it) => it.id === d.locked);
@@ -412,6 +412,12 @@ export class Game {
     }
     if (this.combat() && !this.dm && !this.spendAP(2)) return;
     this.setDoor(id, !open, `> ${this.sheet.name} ${open ? 'closes' : 'opens'} ${d.label || 'the door'}.`);
+  }
+  /** DM: saltar a cualquier tablero sin pasar por las puertas */
+  dmGoto(map: string) {
+    if (!this.dm || this.board?.data.id === map) return;
+    const c = this.combat(); if (c) this.localLog(`> Combat is still running in ${c.map.toUpperCase()}: enemies there play on their own until you come back.`);
+    this.enterMap(map);
   }
   unlocked(id: string) { return !!this.world.unlocked?.[this.board!.data.id]?.[id]; }
   setDoor(id: string, open: boolean, msg: string) {
