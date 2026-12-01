@@ -87,5 +87,10 @@ async def main():
         oc=await dm.evaluate("() => window.nox.world.outcome")
         check(oc and oc['dest']=="BARNARD'S STAR" and oc['purge']==['food','weapon'], f'el resultado queda para la sesión 1 ({oc and oc["state"]})')
         await dm.screenshot(path=f'{SHOTS}/75_cryo.png')
+        # el DM sale de la pantalla de criosueño: RESET SHIP la quita y el menú queda usable
+        await dm.click('#jumpfx .rs'); await dm.wait_for_timeout(500)
+        check('hidden' in await dm.evaluate("() => document.getElementById('jumpfx').className"), 'RESET SHIP saca al DM del criosueño')
+        check(await dm.evaluate("() => window.nox.world.ship?.phase")=='dock', 'la nave queda reiniciada')
+        await dm.keyboard.press('Escape'); await dm.wait_for_timeout(200)
         print('ERRS', [e for e in errs if '404' not in e][:5]); await b.close(); print('FALLAS:', len(fails))
 asyncio.run(main())

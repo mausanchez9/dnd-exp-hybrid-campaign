@@ -64,6 +64,12 @@ export class Ship {
     this.chal.addEventListener('click', (e) => this.onChalClick(e.target as HTMLElement));
     for (const el of [this.bridge, this.chal]) el.addEventListener('pointerdown', (e) => e.stopPropagation());
     addEventListener('message', (e) => this.onConsoleMessage(e.data));
+    this.fx.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement; if (!this.g.dm) return;
+      if (t.closest('.wake')) { this.fx.className = 'hidden'; this.seen = `${this.s.phase}:${this.s.t}`; this.toggleBridge(false); }
+      if (t.closest('.rs')) { this.g.net.setWorld('ship', newShip()); this.g.net.setWorld('challenge', null); this.g.net.log('> The DM resets the MLR-7.'); this.toggleBridge(false); }
+    });
+    this.fx.addEventListener('pointerdown', (e) => e.stopPropagation());
     setInterval(() => this.clock(), 500);
   }
   get s(): ShipState { return this.g.world.ship || newShip(); }
@@ -478,7 +484,9 @@ export class Ship {
     if (!show) { this.fx.className = 'hidden'; this.seen = ''; return; }
     const key = `${s.phase}:${s.t}`; if (key === this.seen) return; this.seen = key;
     const glitch = s.cfg.glitch; const since = Date.now() - (s.t || Date.now());
-    const cryo = () => { if (this.fx.className !== 'cryo') sfx('cryo'); this.fx.className = 'cryo'; this.fx.innerHTML = glitch ? '<b>CRYOSLEEP ENGAGED</b><small>ELAPSED TIME: ERR</small>' : `<b>JUMP COMPLETE</b><small>ARRIVAL: ${esc((DESTS[s.jump?.dest || ''] || s.cfg.dest || 'DESTINATION').toUpperCase())}</small>`; };
+    const cryo = () => { if (this.fx.className !== 'cryo') sfx('cryo'); this.fx.className = 'cryo'; this.fx.innerHTML = glitch ? '<b>CRYOSLEEP ENGAGED</b><small>ELAPSED TIME: ERR</small>' : `<b>JUMP COMPLETE</b><small>ARRIVAL: ${esc((DESTS[s.jump?.dest || ''] || s.cfg.dest || 'DESTINATION').toUpperCase())}</small>`;
+      // el DM puede salir de la pantalla de criosueño para reiniciar o seguir probando
+      if (this.g.dm) this.fx.innerHTML += '<div class="dmwake"><button class="key wake">HIDE (DM)</button><button class="key rs">RESET SHIP</button></div>'; };
     if (s.phase === 'cryo' || since > 6000) { cryo(); return; }
     this.fx.className = 'warp'; this.fx.innerHTML = '<b>JUMP DRIVE ENGAGED</b>'; sfx('warp');
     if (glitch) setTimeout(() => { if (this.fx.className === 'warp') { this.fx.className = 'warp tear'; this.fx.innerHTML = '<b>● NAV FAULT</b>'; sfx('glitch'); } }, Math.max(0, 1900 - since));
