@@ -79,7 +79,7 @@ export class Ship {
   private bonus(skill: string) { const a = SKILL_ATTR[skill] as Attr; return bon(this.g.sheet.attrs[a]) + (this.g.sheet.skills[skill] || 0); }
 
   /** al volver a cargar la página: si estaba a bordo, vuelve al puente */
-  restore() { if (this.g.save.aboard) this.toggleBridge(true); this.update(); }
+  restore() { if (this.g.save.aboard && this.g.board?.data.id !== 'mlr7') this.toggleBridge(true); this.update(); }
 
   // ================================================================ escena 2: desafío del hangar
   boardClicked() {
@@ -141,7 +141,7 @@ export class Ship {
       ${rows}<p class="dim">CAREFUL: +2, but the frigate gains a round.</p>
       <h6>CARGO · ROOM FOR 2 (${(c.cargo || []).length}/2)</h6><div class="cargo">${cargo}</div>
       <p class="dim">${esc(c.last || 'Each failure gives the frigate a head start.')}${c.crew ? ' · WING B CREW ABOARD' : ''}</p>
-      ${this.g.dm && !c.crew ? '<div class="row"><button class="key wingb">OPEN WING B</button></div>' : ''}
+      ${this.g.world.flags?.wingb_open ? '<p class="dim">WING B IS OPEN (CONTROL ROOM): THEIR CREW IS COMING, NO DELAY.</p>' : this.g.dm && !c.crew ? '<div class="row"><button class="key wingb">OPEN WING B</button></div>' : ''}
       ${c.done ? `<div class="row"><button class="key embark">BOARD THE MLR-7</button></div>` : ''}</div>`;
   }
   private onChalClick(el: HTMLElement) {
@@ -153,14 +153,51 @@ export class Ship {
   }
 
   // ================================================================ a bordo
-  embark() { this.g.save.aboard = true; this.g.me.aboard = true; this.g.persist(); this.ensure(); this.toggleBridge(true); this.g.net.log(`> ${this.g.sheet.name} climbs aboard the MLR-7.`); }
+  /** subir a bordo: se entra al interior de la nave (se recorre a pie; cada estación es una consola) */
+  embark() {
+    this.g.save.aboard = true; this.g.me.aboard = true; this.g.persist(); this.ensure(); this.g.net.log(`> ${this.g.sheet.name} climbs aboard the MLR-7.`);
+    this.chal.className = 'hidden'; if (this.g.board?.data.id !== 'mlr7') this.g.enterMap('mlr7');
+  }
+  /** clic en una consola del interior: tomar esa estación y abrir el puente */
+  stationTerminal(st: Station) {
+    const s = this.s; const occ = s.stations?.[st];
+    if (!this.g.dm) {
+      if (!this.g.save.aboard) { this.g.save.aboard = true; this.g.me.aboard = true; this.g.persist(); }
+      if (occ && occ !== this.me()) return this.g.localLog(`> ${STATIONS.find((x) => x.id === st)!.name} is taken.`);
+      if (!occ) { this.set(`stations/${st}`, this.me()); this.g.net.log(`> ${this.g.sheet.name} takes ${STATIONS.find((x) => x.id === st)!.name}.`); }
+    }
+    this.toggleBridge(true);
+  }
   disembark() {
     const st = this.s.stations || {}; for (const k of Object.keys(st) as Station[]) if (st[k] === this.me()) this.set(`stations/${k}`, null);
     this.g.save.aboard = false; this.g.me.aboard = false; this.g.persist(); this.toggleBridge(false);
+    if (this.g.board?.data.id === 'mlr7') this.g.enterMap('hangar', undefined, [2.2, -5.2]);
   }
   toggleBridge(on: boolean) { this.view = on; this.sig = ''; this.csig = ''; this.update(); }
 
-  update() { this.renderChallenge(); this.renderBridge(); this.renderJump(); this.clock(); }
+  private lastPhase = '';
+  update() {
+    const ph = this.g.world.ship?.phase || '';
+    if (this.lastPhase === 'dock' && ph === 'chase') this.launchFx();
+    this.lastPhase = ph;
+    this.renderChallenge(); this.renderBridge(); this.renderJump(); this.clock();
+  }
+  /** despegue: la MLR-7 se suelta del hangar, sacude, enciende motores y sale por el techo abierto */
+  async launchFx() {
+    if (document.getElementById('launchfx')) return;
+    const el = document.createElement('div'); el.id = 'launchfx'; document.getElementById('stage')!.appendChild(el);
+    let ship = { x: 300, y: 120, w: 240, h: 160 }; let bgw = 924, bgh = 618;
+    try { const m = await (await fetch(`${BASE}maps/hangar/map.json`)).json(); const sp = m.sprites.find((x: any) => x.id === 'occ:ship'); if (sp) ship = sp; bgw = m.width; bgh = m.height; } catch { /* */ }
+    const cx = ship.x + ship.w / 2, cy = ship.y + ship.h / 2; const ox = Math.round(320 - cx), oy = Math.round(155 - cy);
+    el.innerHTML = `<div class="lf-world" style="left:${ox}px;top:${oy}px;width:${bgw}px;height:${bgh}px">
+        <img class="lf-bg" src="${BASE}maps/hangar/bg.png"><div class="lf-glow" style="left:${cx - 60}px;top:${ship.y + ship.h - 40}px"></div>
+        <img class="lf-ship" src="${BASE}maps/hangar/sprites/occ_ship.png" style="left:${ship.x}px;top:${ship.y}px"></div>
+      <div class="lf-txt"><b>MLR-7 // LAUNCH</b><small>CLAMPS RELEASED · MAIN ENGINES 100%</small></div><div class="lf-flash"></div>`;
+    sfx('alarm'); setTimeout(() => sfx('warp'), 900);
+    setTimeout(() => el.classList.add('fly'), 1100);
+    setTimeout(() => el.classList.add('out'), 3600);
+    setTimeout(() => el.remove(), 4600);
+  }
 
   /** quién resuelve las rondas: el DM, o sin DM el recluso a bordo con el uid menor */
   private controller() {
@@ -222,19 +259,20 @@ export class Ship {
       <button class="key hull" data-d="-1">HULL −</button><button class="key hull" data-d="1">HULL +</button><button class="key d6">+1d6 HULL DMG</button>
       ${s.phase === 'jump' ? '<button class="key force">FORCE JUMP</button>' : ''}
       <button class="key cfg">SETTINGS</button><button class="key reset">RESET SHIP</button><button class="key close">CLOSE</button></div>`
-      : `<div class="dmrow">${s.phase === 'dock' && g.save.aboard ? '<button class="key off">DISEMBARK</button>' : ''}</div>`;
+      : `<div class="dmrow"><button class="key close">◂ WALK THE SHIP</button>${s.phase === 'dock' && g.save.aboard ? '<button class="key off">DISEMBARK</button>' : ''}</div>`;
     this.bridge.className = '';
     // la fragata por el ventanal: aparece en la persecución y se acerca con cada ronda (y con su ventaja); se sacude al recibir un impacto
     const near = s.phase === 'dock' ? 0 : Math.min(1.0, 0.42 + 0.1 * (Math.max(1, s.round) + (s.adv || 0)));
     const hit = s.hitT && Date.now() - s.hitT < 1500;
     const foeImg = s.phase === 'dock' || s.foe.hull <= 0 ? '' : `<img class="custodia${hit ? ' hit' : ''}${s.phase !== 'chase' ? ' far' : ''}" src="${BASE}ui/custodia.png" style="--k:${near.toFixed(2)}">`;
     const cargo = (s.cargo || []).map((k) => CARGO[k]?.name).filter(Boolean).join(' · ');
+    const pax = this.passengers();
     this.bridge.innerHTML = `<div class="scene">${foeImg}<img class="room" src="${BASE}ui/${BRIDGE_ART}"></div><div class="plate">MLR-7 // BRIDGE<span>${stepName}</span></div>
       <div class="status">
-        <div class="scr ship"><h5>MLR-7</h5><p>HULL ${s.mlr.hull}/${s.mlr.max}${s.damaged ? ' <b class="bad">BREACHED</b>' : ''}</p>${bar(s.mlr.hull, s.mlr.max)}<p class="dim">SHIELDS ${s.mlr.shields}/${MLR.shields} · DEF ${MLR.def}${s.mods.def + s.mods.E ? ` +${s.mods.def + s.mods.E}` : ''}${cargo ? ` · ${cargo}` : ''}${s.crew ? ' · WING B CREW' : ''}</p></div>
+        <div class="scr ship"><h5>MLR-7</h5><p>HULL ${s.mlr.hull}/${s.mlr.max}${s.damaged ? ' <b class="bad">BREACHED</b>' : ''}</p>${bar(s.mlr.hull, s.mlr.max)}<p class="dim">SHIELDS ${s.mlr.shields}/${MLR.shields} · DEF ${MLR.def}${s.mods.def + s.mods.E ? ` +${s.mods.def + s.mods.E}` : ''}${cargo ? ` · ${cargo}` : ''}${s.crew ? ' · WING B CREW' : ''}</p>${pax.length ? `<p class="dim">ABOARD: ${pax.join(', ')}</p>` : ''}</div>
         <div class="scr jumpc"><h5>JUMP DRIVE</h5><div class="charges">${charges}</div><p class="dim">${s.charges}/${JUMP_CHARGES} CHARGES${s.adv ? ` · HEAD START ${s.adv}` : ''}</p></div>
         <div class="scr foe"><h5>FN CUSTODIA</h5>${s.phase === 'dock' ? '<p class="dim">NO CONTACT</p>' : `<p>HULL ${s.foe.hull}/${s.foe.max}</p>${bar(s.foe.hull, s.foe.max, 'red')}<p class="dim">SHIELDS ${s.foe.shields}/${FOE.shields} · DEF ${FOE.def}</p>${intent}`}</div>
-      </div>${jumpPanel}
+      ${this.schematic(s)}</div>${jumpPanel}
       <div class="stations">${cards}</div>${dm}`;
     this.clock();
   }
@@ -250,6 +288,7 @@ export class Ship {
     if (el.closest('.pg')) return this.togglePurge(d('pg')!);
     if (el.closest('.ds')) return this.set('jump', { ...(s.jump || {}), dest: d('ds')! });
     if (el.closest('.off')) return this.disembark();
+    if (el.closest('.close') && !this.g.dm) return this.toggleBridge(false);
     if (!this.g.dm) return;
     if (el.closest('.start')) return this.startChase();
     if (el.closest('.next')) return this.resolve(true);
@@ -264,7 +303,7 @@ export class Ship {
   // ================================================================ escena 3: persecución (rondas simultáneas)
   startChase() {
     this.ensure(); const s = this.s; const c = this.g.world.challenge;
-    const cargo = c?.cargo || []; const crew = !!c?.crew; const max = MLR.hull + (cargo.includes('plates') ? 10 : 0);
+    const cargo = c?.cargo || []; const crew = !!c?.crew || !!this.g.world.flags?.wingb_open; const max = MLR.hull + (cargo.includes('plates') ? 10 : 0);
     this.g.net.setWorld('ship', { ...s, phase: 'chase', round: 1, step: 0, mods: noMods(), res: {}, plan: {}, cargo, crew, broken: {}, breaks: 0, spoofs: 0,
       charges: cargo.includes('fuel') ? 1 : 0, mlr: { hull: max, max, shields: MLR.shields }, deadline: Date.now() + CHASE_SECONDS * 1000 });
     this.g.net.log(`> CONTACT: FN CUSTODIA on intercept course. All stations: you have ${CHASE_SECONDS} seconds per round. Plan together.`);
@@ -402,6 +441,25 @@ export class Ship {
     this.g.net.log(silent ? `> ERR 0x${(Math.random() * 0xffff | 0).toString(16).toUpperCase()}: ${STATIONS.find((x) => x.id === st)!.name} relay fault.` : `> SYSTEM FAILURE: ${STATIONS.find((x) => x.id === st)!.name} is offline. Engineering can fix it.`);
   }
 
+  /** plano de la nave: cada estación en su cuarto, con quién está ahí */
+  private schematic(s: ShipState) {
+    const ini = (uid?: string) => { if (!uid) return ''; const n = uid === this.me() ? this.g.sheet.name : this.g.players[uid]?.name || '?'; return esc(n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2)); };
+    const room = (st: Station, x: number, y: number, w: number, h: number, label: string) => {
+      const occ = s.stations?.[st]; const br = s.broken?.[st];
+      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" class="${br ? 'br' : occ ? 'on' : ''}"/><text x="${x + 3}" y="${y + 8}">${label}</text>${occ ? `<circle cx="${x + w - 9}" cy="${y + h - 9}" r="7" class="who"/><text x="${x + w - 9}" y="${y + h - 6}" class="ini">${ini(occ)}</text>` : ''}`;
+    };
+    return `<div class="scr schem"><h5>MLR-7 LAYOUT</h5><svg viewBox="0 0 150 70" width="150" height="70">
+      <path d="M4 10 L110 10 L146 35 L110 60 L4 60 Z" class="hull"/>
+      ${room('eng', 6, 12, 34, 46, 'ENG')}${room('comms', 78, 12, 30, 22, 'COM')}${room('nav', 110, 14, 24, 18, 'NAV')}
+      ${room('helm', 112, 34, 30, 14, 'HELM')}${room('gun', 78, 38, 30, 20, 'GUN')}
+      <rect x="42" y="12" width="34" height="46" class="mid"/><text x="45" y="20">CRYO</text><text x="45" y="54">HOLD</text></svg></div>`;
+  }
+  /** NPCs que se unieron en la prisión */
+  passengers() {
+    const f = this.g.world.flags || {}; const out: string[] = [];
+    if (f.doc_joins) out.push('DR. VOSS + PATIENT 0417'); if (f.cook_joins) out.push('ODELL'); if (f.tech_joins) out.push('PIM');
+    if (f.iso_joins) out.push('INMATE 0001'); if (f.rookie_joins) out.push('PVT. RUIZ'); return out;
+  }
   // ================================================================ escena 4: purga, destino y salto
   togglePurge(k: string) {
     const s = this.s; if (s.phase !== 'jump' || !this.g.save.aboard && !this.g.dm) return; const cur = s.purge || [];
@@ -418,7 +476,7 @@ export class Ship {
     const s = this.s; const purge = s.purge || [];
     this.g.net.log(`> Purging ${purge.map((k) => PURGE[k]).join(' and ') || 'nothing'}. The MLR-7 sheds mass into the dark.`);
     this.set('jump', { dest, state, d });
-    this.g.net.setWorld('outcome', { dest: DESTS[dest] || dest, state, purge, hull: s.mlr.hull, max: s.mlr.max, damaged: !!s.damaged, cargo: s.cargo || [], crew: !!s.crew, t: Date.now() });
+    this.g.net.setWorld('outcome', { dest: DESTS[dest] || dest, state, purge, hull: s.mlr.hull, max: s.mlr.max, damaged: !!s.damaged, cargo: s.cargo || [], crew: !!s.crew, passengers: this.passengers(), t: Date.now() });
     this.set('phase', 'jumping'); this.set('t', Date.now());
   }
 

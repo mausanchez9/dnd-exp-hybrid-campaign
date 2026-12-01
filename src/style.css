@@ -302,3 +302,49 @@ body { display: flex; align-items: center; justify-content: center; }
 .banner b { display: block; font: 30px/26px 'VT323'; letter-spacing: 6px; } .banner small { font: 15px 'VT323'; color: #b9b199; }
 .banner.red b { color: #ff5847; text-shadow: 0 0 8px rgba(255,88,71,.6); } .banner.cyan b { color: #8fd3dc; text-shadow: 0 0 8px rgba(67,183,199,.6); }
 @keyframes bannerin { 0% { opacity: 0; } 8%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---------- diálogo con NPC: cámara de seguridad + respuestas (estilo Fallout 2) */
+#dialog { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 40; width: 560px; display: grid; grid-template-columns: 184px 1fr; gap: 8px; padding: 8px;
+  background: linear-gradient(#3a4446, #262e31); border-radius: 7px; box-shadow: 0 0 0 2px #15191b, inset 0 2px 0 #5b6466, 0 8px 24px #000; font: 8px 'Silkscreen'; color: #aca48d; }
+#dialog .dlg-cam { position: relative; width: 184px; height: 204px; background: #04090b; border-radius: 4px; box-shadow: inset 0 0 0 2px #0b1214; overflow: hidden; }
+#dialog .dlg-cam img { width: 180px; height: 200px; margin: 2px; image-rendering: pixelated; display: block; }
+#dialog .dlg-cam .scan { position: absolute; inset: 0; background: repeating-linear-gradient(transparent 0 2px, rgba(0,0,0,.28) 2px 3px); pointer-events: none; animation: camroll 6s linear infinite; }
+@keyframes camroll { from { background-position: 0 0; } to { background-position: 0 60px; } }
+#dialog .dlg-cam .rec { position: absolute; right: 6px; top: 4px; font: 14px 'VT323'; color: #ff5847; animation: blink 1.2s steps(2) infinite; }
+#dialog .dlg-cam .camid { position: absolute; left: 6px; top: 4px; font: 14px 'VT323'; color: #8fd3dc; text-shadow: 0 0 3px #000; }
+@keyframes blink { 50% { opacity: 0; } }
+#dialog .dlg-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#dialog .dlg-name { font: 700 9px 'Silkscreen'; color: #ffdb73; letter-spacing: 1px; } #dialog .dlg-name small { display: block; font: 7px 'Silkscreen'; color: #837f6e; letter-spacing: 0; }
+#dialog .dlg-say { background: #04090b; border-radius: 5px; box-shadow: inset 0 0 0 2px #0b1214; padding: 8px 10px; color: #d5eef2; font: 17px/16px 'VT323'; min-height: 70px; max-height: 120px; overflow-y: auto; }
+#dialog .dlg-say em.ok { color: #6fd18a; font-style: normal; } #dialog .dlg-say em.bad { color: #ff5847; font-style: normal; }
+#dialog .dlg-say.term p { margin: 0 0 4px; color: #8fd3dc; } #dialog .dlg-say.term ul { margin: 0; padding-left: 14px; }
+#dialog .dlg-opts { margin: 0; padding: 6px 8px 6px 26px; background: #071215; border-radius: 5px; box-shadow: inset 0 0 0 2px #0b1214; font: 16px/16px 'VT323'; color: #43b7c7; max-height: 120px; overflow-y: auto; }
+#dialog .dlg-opts li { cursor: pointer; padding: 1px 0; } #dialog .dlg-opts li:hover { color: #ffdb73; } #dialog .dlg-opts li b { color: #ff9a5a; font-weight: normal; }
+#dialog .dlg-opts s { color: #4f7680; }
+#dialog.cams { display: block; width: 600px; } #dialog .plate { color: #b9b199; margin-bottom: 6px; } #dialog .plate .x { float: right; cursor: pointer; }
+#dialog .feeds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+#dialog .feed { position: relative; background: #04090b; border-radius: 4px; padding: 2px; } #dialog .feed img { width: 100%; image-rendering: pixelated; display: block; }
+#dialog .feed span { position: absolute; left: 5px; top: 3px; font: 12px 'VT323'; color: #8fd3dc; text-shadow: 0 0 3px #000; } #dialog .feed small { position: absolute; left: 5px; bottom: 3px; font: 12px 'VT323'; color: #ffdb73; }
+.name.npc { color: #ffdb73; }
+
+/* ---------- plano de la nave en el puente */
+#bridge .schem { padding: 4px 6px; } #bridge .schem svg { display: block; }
+#bridge .schem .hull { fill: #071215; stroke: #1f6b76; stroke-width: 1.2; }
+#bridge .schem rect { fill: #0b1a1d; stroke: #1f3b40; stroke-width: 1; } #bridge .schem rect.on { fill: #12313a; stroke: #43b7c7; } #bridge .schem rect.br { fill: #3a1410; stroke: #ff5847; }
+#bridge .schem rect.mid { fill: #0a1416; stroke: #1f3b40; stroke-dasharray: 2 2; }
+#bridge .schem text { font: 7px 'Silkscreen'; fill: #4f7680; } #bridge .schem .who { fill: #ffb21e; } #bridge .schem text.ini { fill: #07090a; text-anchor: middle; font-size: 7px; }
+/* ---------- despegue */
+#launchfx { position: absolute; left: 0; top: 0; width: 640px; height: 310px; z-index: 46; overflow: hidden; background: #000; pointer-events: none; }
+#launchfx .lf-world { position: absolute; animation: lfshake .08s steps(2) infinite; }
+#launchfx .lf-bg { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
+#launchfx .lf-ship { position: absolute; image-rendering: pixelated; transition: transform 2.4s cubic-bezier(.5,0,.9,.4), opacity 2.4s ease-in; }
+#launchfx .lf-glow { position: absolute; width: 120px; height: 60px; border-radius: 50%; background: radial-gradient(rgba(255,219,115,.9), rgba(255,122,13,.5) 40%, transparent 70%); animation: lfglow .15s steps(2) infinite; }
+#launchfx.fly .lf-ship { transform: translate(-40px, -380px) scale(.55); opacity: .2; }
+#launchfx.fly .lf-glow { transition: transform 2.4s cubic-bezier(.5,0,.9,.4), opacity 2.4s; transform: translate(-40px, -380px) scale(.6); opacity: .3; }
+#launchfx .lf-txt { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; } #launchfx .lf-txt b { display: block; font: 28px 'VT323'; color: #ffdb73; letter-spacing: 5px; text-shadow: 0 0 8px #ff7a0d; }
+#launchfx .lf-txt small { font: 14px 'VT323'; color: #8fd3dc; }
+#launchfx .lf-flash { position: absolute; inset: 0; background: #fff; opacity: 0; } #launchfx.out .lf-flash { transition: opacity .9s; opacity: 1; background: #02060a; }
+@keyframes lfshake { 0% { translate: 0 0; } 50% { translate: 2px -1px; } 100% { translate: -1px 1px; } }
+@keyframes lfglow { 50% { opacity: .6; } }
+/* los paneles nunca tapan la barra de abajo: si no caben, se desplazan */
+#panels .hw { max-height: 294px; overflow-y: auto; box-sizing: border-box; }

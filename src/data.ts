@@ -63,6 +63,9 @@ export const ITEMS: Record<string, ItemDef> = {
   antirad: { id: 'antirad', name: 'RAD-X SYRINGE', w: 1, h: 2, icon: 'icon_Prop_Syringe', kg: 0.1, type: 'med', heal: '0', uses: 1, stopsBleed: true, desc: 'Clotting agent. Stops bleeding.' },
   grenade: { id: 'grenade', name: 'FRAG GRENADE', w: 1, h: 2, icon: 'icon_Prop_Grenade', kg: 0.4, type: 'grenade', grenade: { dmg: '2d6', ap: 4, range: 6 }, desc: '2d6 to everything in the hex and next to it.' },
   key_hangar: { id: 'key_hangar', name: 'HANGAR KEYCARD', w: 1, h: 1, icon: 'icon_Prop_KeyCard', kg: 0.01, type: 'key', desc: 'Opens the hangar bay door.' },
+  key_control: { id: 'key_control', name: 'CONTROL KEYCARD', w: 1, h: 1, icon: 'icon_Prop_KeyCard', kg: 0.01, type: 'key', desc: 'Opens the control room.' },
+  key_iso: { id: 'key_iso', name: 'ISOLATION KEY', w: 1, h: 1, icon: 'icon_Prop_KeyCard', kg: 0.01, type: 'key', desc: 'An old brass key. Isolation, infirmary.' },
+  key_pantry: { id: 'key_pantry', name: 'PANTRY KEY', w: 1, h: 1, icon: 'icon_Prop_KeyCard', kg: 0.01, type: 'key', desc: 'Greasy. Smells of onions.' },
   key_armory: { id: 'key_armory', name: 'ARMORY KEYCARD', w: 1, h: 1, icon: 'icon_Prop_KeyCard', kg: 0.01, type: 'key', desc: 'Opens the armory cage.' },
   vest: { id: 'vest', name: 'GUARD VEST', w: 2, h: 3, icon: 'icon_vest', kg: 3.5, type: 'armor', armor: { dr: 2, zones: ['torso'] }, desc: 'Ballistic plates. DR 2 on the torso.' },
   suit: { id: 'suit', name: 'VACUUM SUIT', w: 2, h: 3, icon: 'icon_suit', kg: 4.0, type: 'armor', armor: { dr: 1, zones: ['head', 'torso', 'larm', 'rarm', 'lleg', 'rleg'] }, desc: 'Sealed suit. DR 1 everywhere, 2 h of oxygen.' },
@@ -165,6 +168,16 @@ export const LOOT: Record<string, [string, Partial<ItemInst>?][]> = {
   guard_b: [['baton'], ['stim']],
   drone: [],
   brann: [['rifle', { ammo: 12 }], ['key_hangar'], ['ammo556', { qty: 20 }]],
+  // lugares nuevos (1 dic)
+  maint: [['toolkit'], ['wire'], ['crowbar'], ['bandage']],
+  meds: [['medkit'], ['bandage'], ['bandage'], ['pills'], ['biogel']],
+  docdesk: [['key_iso'], ['pills'], ['photo']],
+  kitchen: [['knife'], ['ration'], ['ration'], ['water']],
+  pantry: [['ration'], ['ration'], ['ration'], ['ration'], ['water'], ['water'], ['ration']],
+  trays: [['shiv'], ['ration']],
+  seclocker: [['key_control'], ['emp'], ['cuffs'], ['ammo9', { qty: 12 }]],
+  yard: [['water'], ['o2'], ['bandage']],
+  guard_t: [['longrifle', { ammo: 5 }], ['ammo_lr'], ['key_hangar']],
 };
 
 export interface EnemyDef { name: string; short: string; wpn: string; hp: number; def: number; atk: number; weapon: WeaponDef; ap: number; ini: number; sprite: string; loot: string; flying?: boolean;
@@ -175,6 +188,8 @@ export interface EnemyDef { name: string; short: string; wpn: string; hp: number
 export const ENEMIES: Record<string, EnemyDef> = {
   guard: { name: 'LOYAL GUARD', short: 'GUARD', wpn: 'PISTOL', hp: 10, def: 11, atk: 1, ap: 5, ini: 1, sprite: 'guard', loot: 'guard', talk: true,
     weapon: { dmg: '1d6', ap: 4, range: 8, mag: 6, skill: 'FIREARMS' } },
+  guard_t: { name: 'TOWER GUARD', short: 'TOWER', wpn: 'RIFLE', hp: 12, def: 12, atk: 2, ap: 5, ini: 2, sprite: 'guard', loot: 'guard_t', talk: true,
+    weapon: { dmg: '1d8', ap: 5, range: 12, mag: 5, skill: 'FIREARMS' } },
   guard_b: { name: 'ROOKIE GUARD', short: 'ROOKIE', wpn: 'BATON', hp: 10, def: 11, atk: 1, ap: 6, ini: 1, sprite: 'guard', loot: 'guard_b', talk: true,
     weapon: { dmg: '1d4', ap: 3, range: 1, mag: 0, skill: 'MELEE', stun: 19 } },
   drone: { name: 'SECURITY DRONE', short: 'DRONE', wpn: 'TASER', hp: 6, def: 12, atk: 1, ap: 6, ini: 3, sprite: 'drone', loot: 'drone', flying: true, telegraph: true,

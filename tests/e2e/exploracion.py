@@ -18,6 +18,9 @@ async def main():
         print('west open?', await a.evaluate("() => window.nox.board.doorOpen.west"))
         await click_world(a, -9.3, 0.0, 4000)
         print('map now', await a.evaluate("() => window.nox.board.data.id"))
+        # desde el 1 dic el bloque C sale al pasillo central: de ahí a la sala de guardias
+        if await a.evaluate("() => window.nox.board.data.id")=='corridor':
+            await a.evaluate("() => window.nox.enterMap('guard', undefined, [0, 4.4])"); await a.wait_for_function("() => window.nox.board.data.id==='guard' && !window.nox.loading"); await a.wait_for_timeout(800)
         await a.screenshot(path=f'{SHOTS}/10_guard.png')
         # escritorio de guardia: tarjeta
         await click_world(a, -1.5, -2.0, 7000)

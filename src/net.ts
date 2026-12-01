@@ -43,10 +43,17 @@ export interface World {
   challenge?: Challenge | null;
   ship?: ShipState | null;
   outcome?: Outcome | null;
+  /** decisiones de la historia (diálogos, consola) */
+  flags?: Record<string, boolean>;
+  npcs?: Record<string, NpcState>;
+  /** el DM habla con un retrato: lo ven todos en ese mapa */
+  talk?: { npc: string; text: string; t: number; map?: string } | null;
   /** jugador de los Ecos: resonancia (solo la ve él) y alertas camufladas del DM */
   echoes?: { uid: string; res?: number; alerts?: Record<string, { text: string; t: number }>; boost?: boolean } | null;
 }
-export interface DmCmd { kind: 'heal' | 'full' | 'revive' | 'give'; n?: number; item?: string; t: number }
+export interface DmCmd { kind: 'heal' | 'full' | 'revive' | 'give'; n?: number; item?: string; t: number; from?: string }
+/** NPC en el mundo: dónde está y si ya se fue (se unió a los reclusos o huyó) */
+export interface NpcState { id: string; map: string; q: number; r: number; dir: number; gone?: boolean }
 /** trueque entre dos reclusos: cada lado ofrece copias de sus objetos; al estar ambos READY cada cliente aplica su lado */
 export interface Trade {
   id: string; a: string; b: string; an: string; bn: string; map: string;
@@ -78,7 +85,7 @@ export interface ShipState {
   purge?: string[]; jump?: { dest: string; state?: string; d?: number };
 }
 /** lo que queda para la sesión 1 */
-export interface Outcome { dest: string; state: string; purge: string[]; hull: number; max: number; damaged: boolean; cargo: string[]; crew: boolean; t: number }
+export interface Outcome { dest: string; state: string; purge: string[]; hull: number; max: number; damaged: boolean; cargo: string[]; crew: boolean; passengers?: string[]; t: number }
 export const emptyWorld = (): World => ({ doors: {}, containers: {}, enemies: {}, combat: null });
 
 export interface Net {

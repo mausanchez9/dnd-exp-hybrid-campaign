@@ -1,0 +1,1 @@
+{"fw": 120, "fh": 110, "ax": 60.0, "ay": 77.5, "anims": {"idle": {"img": "npc-doctora_idle.png", "frames": 1, "fps": 1, "loop": true}, "walk": {"img": "npc-doctora_walk.png", "frames": 8, "fps": 12, "loop": true}, "death": {"img": "npc-doctora_death.png", "frames": 6, "fps": 8, "loop": false}}}

@@ -9,6 +9,7 @@ import { Hud } from './hudui';
 import * as UI from './panels';
 import { Trading } from './trade';
 import { Ship } from './ship';
+import * as NPC from './npc';
 import { sfx } from './sfx';
 
 const W = 640, SCENE_H = 310;
@@ -90,7 +91,7 @@ export class Game {
     if (this.board) { this.tracer.parent?.removeChild(this.tracer); worldC.removeChild(this.board.root); this.board.destroy(); }
     const b = new Board(data, tex); this.board = b; worldC.addChild(b.root); b.top.addChild(this.tracer);
     b.fogOn = !this.dm; b.setDoors(this.world.doors[id]);
-    this.ensureEnemies(data);
+    this.ensureEnemies(data); this.ensureNpcs(data);
     let h: Hex | undefined = at ? b.map.get(at[0], at[1]) : undefined;
     if (!h || h.b) {
       const cells = data.spawns.cells as number[][] | undefined;
@@ -106,7 +107,7 @@ export class Game {
     mine.onArrive = () => this.onMyArrive();
     mine.setDead(this.save.body.dead, true);
     if (this.dm) { mine.view.alpha = 0.35; mine.label.textContent = 'DM'; }
-    this.syncPlayers(); this.syncEnemies();
+    this.syncPlayers(); this.syncEnemies(); this.syncNpcs();
     this.refreshFog(); b.centerOn(h.x, h.y, false);
     this.persist(); this.loading = false; this.updateHud();
     this.localLog(`> ${data.name}`); UI.refreshRoster(this);
@@ -134,6 +135,36 @@ export class Game {
   }
   /** el jugador elige su aspecto (hasta que lleguen los personajes definitivos) */
   async setLook(look: string) { this.save.look = look; this.me.look = look; this.persist(); await this.loadLook(look); this.remakeMe(); }
+  private talkSeen = Date.now(); private heatSteps = 0;
+  flag(k: string) { return !!this.world.flags?.[k]; }
+  /** llevar a mi recluso a la casilla libre más cercana a un punto (atajos) */
+  teleportNear(wx: number, wy: number) {
+    const b = this.board!; const occ = this.occupied(this.myId());
+    const h = b.map.hexes.filter((x) => !x.b && !occ.has(key(x.q, x.r))).sort((p, q) => Math.hypot(p.wx - wx, p.wy - wy) - Math.hypot(q.wx - wx, q.wy - wy))[0]; if (!h) return;
+    const a = b.actors.get(this.myId())!; a.stop(); a.hex = h; a.place(h.x, h.y); this.onMyStep(h);
+  }
+  /** NPCs del mapa: se crean una vez en el mundo compartido */
+  ensureNpcs(data: MapData) {
+    for (const n of data.npcs || []) if (!this.world.npcs?.[n.id]) {
+      const h = this.board!.map.nearestWorld(n.w[0], n.w[1]); this.net.setWorld(`npcs/${n.id}`, { id: n.id, map: data.id, q: h.q, r: h.r, dir: n.dir });
+    }
+  }
+  syncNpcs() {
+    const b = this.board!; if (!b) return;
+    for (const n of Object.values(this.world.npcs || {})) {
+      const id = 'n:' + n.id;
+      if (n.map !== b.data.id || n.gone) { this.removeActor(id); continue; }
+      const h = b.map.get(n.q, n.r); if (!h) continue;
+      const look = this.sprites['npc-' + n.id] ? 'npc-' + n.id : 'inmate'; if (look === 'inmate') this.loadNpcLook(n.id);
+      const a = this.addActor(id, look, h, NPC.DIALOGS[n.id]?.name || n.id.toUpperCase(), 'npc'); a.dir = n.dir;
+    }
+    for (const id of [...b.actors.keys()]) if (id.startsWith('n:') && (!this.world.npcs?.[id.slice(2)] || this.world.npcs[id.slice(2)].gone || this.world.npcs[id.slice(2)].map !== b.data.id)) this.removeActor(id);
+  }
+  private npcLoading = new Set<string>();
+  async loadNpcLook(id: string) {
+    const k = 'npc-' + id; if (this.sprites[k] || this.npcLoading.has(k)) return; this.npcLoading.add(k);
+    try { this.sprites[k] = await loadSprite(k); this.syncNpcs(); } catch { /* sin hoja propia: usa la de recluso */ }
+  }
   removeActor(id: string) { const a = this.board?.actors.get(id); if (a) { a.destroy(); this.board!.actors.delete(id); } }
   ensureEnemies(data: MapData) {
     for (const e of data.enemies) if (!this.world.enemies[e.id] && !this.world.spawned?.[e.id]) {
@@ -189,7 +220,9 @@ export class Game {
     if (fight && !this.wasFight) { sfx('alarm'); UI.banner('COMBAT', 'Everyone acts at once. 75 seconds.', 'red'); }
     if (!fight && this.wasFight) { const why = ((w as any).combatEnd?.msg || '> The fighting stops.').replace(/^> /, ''); UI.banner('COMBAT OVER', why, 'cyan'); sfx('beep'); }
     this.wasFight = fight;
-    b.setDoors(w.doors[b.data.id]); this.syncEnemies(); this.refreshFog();
+    b.setDoors(w.doors[b.data.id]); this.syncEnemies(); this.syncNpcs(); this.refreshFog();
+    // el DM habla con un retrato
+    if (w.talk && w.talk.t > this.talkSeen && (!w.talk.map || w.talk.map === b.data.id) && !this.dm) { this.talkSeen = w.talk.t; NPC.showNarration(this, w.talk); }
     // daño recibido
     const box = w.dmg?.[this.net.uid];
     if (box) for (const [k, e] of Object.entries(box)) {
@@ -396,6 +429,7 @@ export class Game {
     if (best) return best.hex;
     // contenedores: todo su volumen en pantalla es clicable (las casillas de debajo son sólidas)
     for (const ct of b.data.containers) if (b.boxHit(ct.rect, 1.3, px, py)) { const h = b.hexNearRect(ct.rect); if (b.isVisible(h) || this.dm) return h; }
+    for (const t of b.data.terminals || []) if (b.boxHit(t.rect, 1.3, px, py)) { const h = b.hexNearRect(t.rect); if (b.isVisible(h) || this.dm) return h; }
     return b.pick(sx, sy);
   }
   click(shift = false) {
@@ -411,6 +445,15 @@ export class Game {
     const mate = this.actorAt(h, (a) => a.id.startsWith('p:') && a.id !== this.myId() && !this.isDead(a.id));
     if (mate && !this.dm) return this.trading.request(mate.id.slice(2));
     if (inCombatHere && !this.myTurn() && !this.dm) return this.localLog('> Not your turn.');
+    // NPC: hablar
+    const npc = this.actorAt(h, (a) => a.id.startsWith('n:'));
+    if (npc && !this.dm) return this.interactWhenAdjacent(h, [h.wx - 1.2, h.wy - 1.2, h.wx + 1.2, h.wy + 1.2], () => NPC.talkTo(this, npc.id.slice(2)));   // se puede hablar a través de las rejas
+    // guardia rendido: se puede hablar con él
+    const sur = [...b.actors.values()].find((a) => a.id.startsWith('e:') && a.hex === h && this.world.enemies[a.id.slice(2)]?.surrendered && !this.world.enemies[a.id.slice(2)]?.dead);
+    if (sur && !this.dm && NPC.DIALOGS[sur.id === 'e:guard2' ? 'novato' : '']) return this.interactWhenAdjacent(h, [h.wx - 0.4, h.wy - 0.4, h.wx + 0.4, h.wy + 0.4], () => NPC.talkTo(this, 'novato'));
+    // terminales y puntos de habilidad
+    const ti = b.rectAt(h.wx, h.wy, (b.data.terminals || []).map((t) => t.rect), 1.3);
+    if (ti >= 0 && !this.dm) { const t = b.data.terminals![ti]; return this.interactWhenAdjacent(h, t.rect, () => NPC.useTerminal(this, t.id)); }
     // cadáver (botín)
     const corpse = [...b.actors.values()].find((a) => a.id.startsWith('e:') && a.hex === h && this.isDead(a.id));
     if (corpse) return this.interactWhenAdjacent(h, [h.wx - 0.3, h.wy - 0.3, h.wx + 0.3, h.wy + 0.3], () => this.openContainer('body_' + corpse.id.slice(2), 'BODY: ' + ENEMIES[this.world.enemies[corpse.id.slice(2)].kind].name, LOOT[ENEMIES[this.world.enemies[corpse.id.slice(2)].kind].loot]));
@@ -418,7 +461,9 @@ export class Game {
     if (h.door && (!b.doorOpen[h.door] || shift)) { const d = b.data.doors[h.door]; return this.interactWhenAdjacent(h, d.rect, () => this.useDoor(h.door!)); }
     // contenedor
     const ci = b.rectAt(h.wx, h.wy, b.data.containers.map((c) => c.rect), 0.7);
-    if (ci >= 0) { const cdef = b.data.containers[ci]; return this.interactWhenAdjacent(h, cdef.rect, () => this.openContainer(cdef.id, cdef.label, LOOT[cdef.loot])); }
+    if (ci >= 0) { const cdef = b.data.containers[ci];
+      if (cdef.needsDoor && !b.doorOpen[cdef.needsDoor] && !this.dm) return this.localLog(`> Behind the ${b.data.doors[cdef.needsDoor]?.label || 'door'}. Open it first.`);
+      return this.interactWhenAdjacent(h, cdef.rect, () => this.openContainer(cdef.id, cdef.label, LOOT[cdef.loot])); }
     // abordar la nave
     if (b.data.board && b.rectAt(h.wx, h.wy, [b.data.board.rect], 0.4) >= 0) return this.interactWhenAdjacent(h, b.data.board.rect, () => this.ship.boardClicked());
     if (h.b) return;
@@ -436,6 +481,10 @@ export class Game {
   onMyStep(h: Hex) {
     this.save.q = h.q; this.save.r = h.r; Object.assign(this.me, { q: h.q, r: h.r, dir: this.board!.actors.get(this.myId())!.dir });
     const c = this.combat(); if (c && c.map === this.board!.data.id && this.myTurn()) this.spendAP(this.moveCost(), true);
+    // el patio quema: fuera de combate, 1 de daño cada 6 pasos sin traje de vacío
+    if (this.board!.data.heat && !c && this.save.inv.slots.armor?.id !== 'suit' && !this.dm && !this.save.body.dead && ++this.heatSteps % 6 === 0) {
+      this.save.body.hp -= 1; this.net.log(`> The red sun blisters ${this.sheet.name}'s skin (-1).`); if (this.save.body.hp <= 0) this.die(); this.updateHud();
+    }
     this.publish(); this.refreshFog();
     // salidas
     const b = this.board!; for (const ex of b.data.exits) if (Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && b.doorOpen[ex.door]) {
@@ -447,7 +496,9 @@ export class Game {
         this.net.setWorld('combat/escaped', [...(c.escaped || []), this.sheet.name]);
         this.net.log(`> ${this.sheet.name} breaks out of cell block C!`);
       }
-      this.board!.actors.get(this.myId())!.stop(); this.enterMap(ex.to, undefined, ex.spawn); return;
+      this.board!.actors.get(this.myId())!.stop();
+      if (b.data.id === 'mlr7' && this.save.aboard) { const sh = this.world.ship; if (sh && sh.phase !== 'dock') { this.localLog('> The airlock is sealed in flight.'); return; } this.ship.disembark(); return; }
+      this.enterMap(ex.to, undefined, ex.spawn); return;
     }
   }
   onMyArrive() { this.me.moving = false; this.publish(); const f = this.pending; this.pending = null; if (f) f(); }
@@ -577,7 +628,11 @@ export class Game {
   whisperTo(uid: string, text: string) { if (text.trim()) this.net.setWorld(`whisper/${uid}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, { text: text.trim().slice(0, 300), t: Date.now() }); }
   applyDmCmd(c: DmCmd) {
     const b = this.save.body; const name = this.sheet.name;
-    if (c.kind === 'heal' && !b.dead) { b.hp = Math.min(b.maxhp, b.hp + (c.n || 5)); this.net.log(`> The DM patches up ${name} (+${c.n || 5} HP).`); }
+    if (c.kind === 'heal' && !b.dead) {
+      const n = c.n ?? 5; b.hp = Math.min(b.maxhp, b.hp + n);
+      this.net.log(n < 0 ? `> ${name} takes ${-n} damage${c.from ? ` (${c.from})` : ''}.` : `> ${c.from || 'The DM'} patches up ${name} (+${n} HP).`);
+      if (b.hp <= 0) this.die();
+    }
     if (c.kind === 'full' && !b.dead) { b.hp = b.maxhp; b.bleed = 0; b.zones = {}; b.stun = false; this.net.log(`> ${name} is fully restored.`); }
     if (c.kind === 'revive') { b.dead = false; b.hp = Math.max(b.hp, Math.ceil(b.maxhp / 2)); b.bleed = 0; b.stun = false; b.zones = {}; this.board?.actors.get(this.myId())?.setDead(false); this.net.log(`> ${name} is back on their feet.`); }
     if (c.kind === 'give' && c.item && ITEMS[c.item]) {
@@ -706,6 +761,7 @@ export class Game {
     if (c.phase === 'team' && c.pap?.[this.myId()] !== undefined && this.lastTurnKey !== key2) {
       this.lastTurnKey = key2;
       if (this.save.body.bleed) { this.save.body.hp -= this.save.body.bleed; this.net.log(`> ${this.sheet.name} bleeds (-${this.save.body.bleed}).`); if (this.save.body.hp <= 0) this.die(); this.persist(); }
+      if (b.data.heat && this.save.inv.slots.armor?.id !== 'suit') { this.save.body.hp -= 1; this.net.log(`> The red sun burns ${this.sheet.name} (-1).`); if (this.save.body.hp <= 0) this.die(); this.persist(); this.updateHud(); }
       if (this.save.body.dead) return this.endTurn();
       if (this.save.body.stun) { this.save.body.stun = false; this.persist(); this.net.log(`> ${this.sheet.name} is stunned and loses the round.`); return this.endTurn(); }
       this.localLog(`> TEAM PHASE. You have ${this.apOf(this.myId())} AP. END TURN when you are done.`); sfx('beep');

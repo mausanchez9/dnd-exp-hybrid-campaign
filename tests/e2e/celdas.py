@@ -50,6 +50,6 @@ async def main():
         await a.evaluate("() => { const g=window.nox, ex=g.board.data.exits[0]; const h=g.board.map.hexes.filter(x=>!x.b).sort((p,q)=>Math.hypot(p.wx-ex.at[0],p.wy-ex.at[1])-Math.hypot(q.wx-ex.at[0],q.wy-ex.at[1]))[0]; g.moveTo(h); }")
         await a.wait_for_timeout(9000)
         where=await a.evaluate("() => window.nox.board.data.id"); esc=await dm.evaluate("() => window.nox.combat()?.escaped || []")
-        check(where=='guard' and len(esc)==1, f'salir por la puerta oeste es escapar del combate ({where}, {esc})')
+        check(where=='corridor' and len(esc)==1, f'salir por la puerta oeste es escapar del combate ({where}, {esc})')
         print('ERRS', [e for e in errs if '404' not in e][:5]); await b.close(); print('FALLAS:', len(fails))
 asyncio.run(main())

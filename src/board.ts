@@ -9,10 +9,14 @@ export interface MapData {
   id: string; name: string; width: number; height: number; bg: string; proj: number[][];
   hexes: Hex[]; sprites: SpriteRec[]; walls: number[][]; doors: Record<string, DoorDef>;
   exits: { door: string; to: string; at: number[]; spawn: number[]; label: string }[];
-  containers: { id: string; label: string; rect: number[]; loot: string }[];
+  containers: { id: string; label: string; rect: number[]; loot: string; needsDoor?: string }[];
   spawns: Record<string, number[] | number[][]>; labels: { text: string; w: number[] }[];
   enemies: { id: string; kind: string; w: number[] }[]; board: { at: number[]; rect: number[]; label: string } | null;
   bounds: number[]; block: number[][];
+  npcs?: { id: string; w: number[]; dir: number; dialog: string }[];
+  terminals?: { id: string; label: string; rect: number[] }[];
+  /** calor del patio: quema sin traje de vacío */
+  heat?: boolean;
 }
 export interface AnimDef { img: string; frames: number; fps: number; loop: boolean }
 export interface SpriteDef { fw: number; fh: number; ax: number; ay: number; anims: Record<string, AnimDef> }

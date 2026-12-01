@@ -4,6 +4,7 @@ import type { Hex } from './hex';
 import { ITEMS, lookForName, SKILLS, ATTRS, ATTR_ES, ENEMIES, ZONES, LOOKS, bon, enemyTag, parseSheet, type Zone } from './data';
 import { emptyWorld } from './net';
 import { sfx, sound } from './sfx';
+import { NARRATORS } from './npc';
 
 export const SKILL_ATTR: Record<string, string> = Object.fromEntries(SKILLS.map((s) => [s[0], s[2]]));
 const layer = () => document.getElementById('panels')!;
@@ -110,11 +111,11 @@ export function charPanel(g: Game) {
 
 // ------------------------------------------------------------------ mapa
 export function mapPanel(g: Game) {
-  const names: Record<string, string> = { blockc: 'CELL BLOCK C', guard: 'GUARD ROOM', hangar: 'HANGAR BAY' };
-  panel('FACILITY MAP // TERRA PENAL', 300, 150, '', (el) => {
+  const names: Record<string, string> = { blockc: 'CELL BLOCK C', corridor: 'MAIN CORRIDOR', infirmary: 'INFIRMARY', mess: 'MESS HALL', control: 'CONTROL ROOM', yard: 'EXERCISE YARD', guard: 'GUARD ROOM', hangar: 'HANGAR BAY', mlr7: 'MLR-7 (SHIP)' };
+  panel('FACILITY MAP // TERRA PENAL', 320, 290, '', (el) => {
     const who = (m: string) => Object.values(g.players).filter((p) => p.map === m).map((p) => esc(p.name) + (p.dm ? '*' : '')).join(', ') || '—';
     el.querySelector('.scr')!.innerHTML = Object.entries(names).map(([k, v]) => `<div class="maprow${g.board?.data.id === k ? ' here' : ''}"><b>${v}</b><span>${who(k)}</span>${g.dm && g.board?.data.id !== k ? `<button class="key go" data-map="${k}">GO</button>` : ''}</div>`).join('')
-      + `<p class="dim">CELL BLOCK C ⇄ GUARD ROOM ⇄ HANGAR BAY<br>Arrows/WASD pan the view · C recenters.${g.dm ? '<br>DM: GO jumps to that map.' : ''}</p>`;
+      + `<p class="dim">BLOCK C ⇄ MAIN CORRIDOR ⇄ INFIRMARY · MESS · CONTROL · GUARD ROOM · YARD ⇄ HANGAR<br>Arrows/WASD pan the view · C recenters.${g.dm ? '<br>DM: GO jumps to that map.' : ''}</p>`;
     el.querySelectorAll('.go').forEach((b) => b.addEventListener('click', () => { const m = (b as HTMLElement).dataset.map!; closeAll(); g.dmGoto(m); }));
   });
 }
@@ -146,11 +147,13 @@ Click another inmate: barter.</p>
       <h4>INMATES</h4>${pls || '<p class="dim">none online</p>'}
       <div class="row"><button class="key cells">OPEN ALL CELLS</button><button class="key br">SPAWN BRANN</button><button class="key rs">RESET WORLD</button></div>
       ${soundRow()}
+      <h4>TALK AS <small class="dim">(portrait on every screen in this map)</small></h4>
+      <div class="row echo"><select class="tn">${Object.entries(NARRATORS).map(([k, n]) => `<option value="${k}">${esc(n.name)}</option>`).join('')}</select><input class="tt" maxlength="300" placeholder="what they say"><button class="key ts">SHOW</button></div>
       <h4>ECHOES <small class="dim">(secret)</small></h4>
       <div class="row echo"><select class="eu"><option value="">— nobody —</option>${Object.values(g.players).filter((p) => !p.dm).map((p) => `<option value="${p.uid}"${g.world.echoes?.uid === p.uid ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
         <b>RES ${g.world.echoes?.res || 0}</b><button class="key er">RES +1</button>${g.world.echoes?.boost ? '<small>+3 ARMED</small>' : ''}</div>
       <div class="row echo"><input class="ea" maxlength="200" placeholder="fake system error for them"><button class="key es">SEND ALERT</button></div>
-      ${g.world.outcome ? `<p class="dim">LAST JUMP → ${esc(g.world.outcome.dest)} · ${g.world.outcome.state.toUpperCase()} · PURGED ${g.world.outcome.purge.join(', ').toUpperCase() || '—'} · HULL ${g.world.outcome.hull}/${g.world.outcome.max}</p>` : ''}
+      ${g.world.outcome ? `<p class="dim">LAST JUMP → ${esc(g.world.outcome.dest)} · ${g.world.outcome.state.toUpperCase()} · PURGED ${g.world.outcome.purge.join(', ').toUpperCase() || '—'} · HULL ${g.world.outcome.hull}/${g.world.outcome.max}${g.world.outcome.passengers?.length ? ` · ABOARD ${esc(g.world.outcome.passengers.join(', '))}` : ''}</p>` : ''}
       <div class="row"><button class="key ch">${g.world.challenge?.active ? 'RESET HANGAR CHALLENGE' : 'START HANGAR CHALLENGE'}</button><button class="key bridge">MLR-7 BRIDGE</button></div>`;
     el.querySelector('.cb')!.addEventListener('click', () => (g.combat() ? g.endCombat('> The DM ends the combat.') : g.startCombat('The DM calls it.')));
     el.querySelector('.ai')!.addEventListener('click', () => { const c = g.combat(); if (c) g.net.setWorld('combat/ai', !c.ai); });
@@ -160,11 +163,13 @@ Click another inmate: barter.</p>
     el.querySelector('.br')!.addEventListener('click', () => { if (g.board?.data.id !== 'blockc') return; if (!g.combat()) g.startCombat('Reinforcements!'); const c = g.combat(); if (c) g.net.setWorld('combat', g.spawnBrann(c)); });
     el.querySelector('.rs')!.addEventListener('click', () => confirm(g, 'RESET WORLD', 'Close all doors, refill containers and respawn every enemy?', () => {
       const w = emptyWorld(); for (const k of Object.keys(w) as (keyof typeof w)[]) g.net.setWorld(k, (w as any)[k]);
-      g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.setWorld('challenge', null); g.net.setWorld('ship', null); g.net.setWorld('trades', null); g.net.setWorld('marks', null); g.net.setWorld('sealed', null); g.net.setWorld('outcome', null); g.net.log('> The DM resets the facility.');
+      g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.setWorld('challenge', null); g.net.setWorld('ship', null); g.net.setWorld('trades', null); g.net.setWorld('marks', null); g.net.setWorld('sealed', null); g.net.setWorld('outcome', null); g.net.setWorld('flags', null); g.net.setWorld('npcs', null); g.net.setWorld('talk', null); g.net.log('> The DM resets the facility.');
       setTimeout(() => g.enterMap(g.board!.data.id), 300);
     }));
     bindSound(g, el); el.querySelector('.cells')!.addEventListener('click', () => g.openAllCells());
     el.querySelector('.ch')!.addEventListener('click', () => g.ship.challengeReset(!g.world.challenge?.active));
+    el.querySelector('.ts')!.addEventListener('click', () => { const i = el.querySelector('.tt') as HTMLInputElement; const t = i.value.trim(); if (!t) return;
+      g.net.setWorld('talk', { npc: (el.querySelector('.tn') as HTMLSelectElement).value, text: t, t: Date.now(), map: g.board?.data.id }); i.value = ''; g.localLog('> Shown to the inmates in this map.'); });
     el.querySelector('.eu')!.addEventListener('change', (ev) => { const v = (ev.target as HTMLSelectElement).value; g.net.setWorld('echoes', v ? { uid: v, res: g.world.echoes?.uid === v ? g.world.echoes.res || 0 : 1 } : null); });
     el.querySelector('.er')!.addEventListener('click', () => { if (g.world.echoes) g.net.setWorld('echoes/res', (g.world.echoes.res || 0) + 1); });
     el.querySelector('.es')!.addEventListener('click', () => { const i = el.querySelector('.ea') as HTMLInputElement; if (!g.world.echoes) return g.localLog('> Pick the Echoes player first.'); g.echoSend(i.value); i.value = ''; g.localLog('> Alert sent.'); });

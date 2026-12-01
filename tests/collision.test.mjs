@@ -7,7 +7,8 @@ const out = path.join(os.tmpdir(), 'nox-hex-test.mjs');
 buildSync({ entryPoints: ['src/hex.ts'], format: 'esm', outfile: out, logLevel: 'warning' });
 const { HexMap, segDist, WALL_MARGIN } = await import(out);
 let fail = 0; const ok = (c, m) => { if (!c) { fail++; console.log('  FAIL', m); } };
-for (const id of ['blockc', 'guard', 'hangar']) {
+const IDS = ['blockc', 'guard', 'hangar', 'corridor', 'infirmary', 'mess', 'control', 'yard', 'mlr7'].filter((id) => fs.existsSync(`public/maps/${id}/map.json`));
+for (const id of IDS) {
   const d = JSON.parse(fs.readFileSync(`public/maps/${id}/map.json`, 'utf8'));
   const map = new HexMap(d.hexes, d.walls, d.block);
   for (const h of d.hexes) h.b = !!h.solid; // todas las puertas abiertas
@@ -19,6 +20,7 @@ for (const id of ['blockc', 'guard', 'hangar']) {
   for (const sp of spawns) {
     const s = map.nearestWorld(sp[0], sp[1]); const R = reach(s);
     for (const ex of d.exits) ok([...R].some((h) => Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65), `${id}: desde ${sp} no se llega a la salida ${ex.label}`);
+    for (const t of d.terminals || []) ok([...R].some((h) => h.wx >= t.rect[0] - 1 && h.wx <= t.rect[2] + 1 && h.wy >= t.rect[1] - 1 && h.wy <= t.rect[3] + 1), `${id}: desde ${sp} no se llega a ${t.label}`);
     for (const c of d.containers) ok([...R].some((h) => h.wx >= c.rect[0] - 1 && h.wx <= c.rect[2] + 1 && h.wy >= c.rect[1] - 1 && h.wy <= c.rect[3] + 1), `${id}: desde ${sp} no se llega a ${c.label}`);
     if (d.board) ok([...R].some((h) => Math.hypot(h.wx - d.board.at[0], h.wy - d.board.at[1]) < 1.4), `${id}: no se llega a abordar`);
   }
