@@ -53,6 +53,8 @@ export interface InvUI {
 interface Ctx {
   inv: () => Inv; sheet: () => Sheet; body: () => { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number };
   save: () => void; saveContainer: (id: string, items: ItemInst[]) => void; log: (t: string) => void;
+  /** aplica un cambio al contenedor de forma atómica: falla si alguien ya se llevó algo de lo que quito */
+  commitContainer: (id: string, removed: string[], added: ItemInst[], moved: ItemInst[]) => Promise<boolean>;
   useItem: (it: ItemInst) => void; inCombat: () => boolean; spendAP: (n: number) => boolean; canSpend: (n: number) => boolean; enemyDef: () => number;
 }
 const SLOT_OK: Record<SlotId, (id: string) => boolean> = {
@@ -91,8 +93,9 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     if (n) { const t = document.createElement('span'); t.textContent = n; e.appendChild(t); }
     e.onpointerdown = (ev) => startDrag(ev, it, e);
     e.onpointerenter = () => { hover = it; info(); }; e.onpointerleave = () => { if (hover === it) { hover = null; info(); } };
-    e.ondblclick = () => { ctx.useItem(it); render(); };
-    e.oncontextmenu = (ev) => { ev.preventDefault(); ctx.useItem(it); render(); };
+    const use = () => { if (cont && cont.items.includes(it)) return takeOne(it); ctx.useItem(it); render(); };
+    e.ondblclick = use;
+    e.oncontextmenu = (ev) => { ev.preventDefault(); use(); };
     return e;
   }
   function render() {
@@ -180,14 +183,43 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     }
     const slotEl = (document.elementsFromPoint(ev.clientX, ev.clientY).find((e) => (e as HTMLElement).dataset?.slot) as HTMLElement | undefined);
     if (slotEl) target = { kind: 'slot', slot: slotEl.dataset.slot as SlotId };
+    // soltar en el mismo lugar (un clic, o el primer clic de un doble clic) no es mover: no cuesta AP
+    const same = target && target.kind === d.from.kind && (target.kind === 'slot' ? target.slot === (d.from as any).slot : gx === it.x && gy === it.y) && it.rot === d.rot0;
+    if (same) { render(); return; }
     // en combate mover cuesta 2 AP: se comprueba ANTES de mover (antes se movía igual aunque no hubiera AP)
     const cost = ctx.inCombat() ? 2 : 0;
+    const snap = snapshot();
     if (target && !ctx.canSpend(cost)) { it.rot = d.rot0; ctx.log(cost ? `> Moving items costs ${cost} AP, on your turn.` : '> You cannot do that now.'); render(); return; }
     const ok = target && place(it, d.from, target, gx, gy);
     if (!ok) it.rot = d.rot0;
     if (ok && cost) ctx.spendAP(cost);
-    if (ok) { ctx.save(); if (cont && (d.from.kind === 'cont' || target!.kind === 'cont')) ctx.saveContainer(cont.id, cont.items); }
+    if (ok) { if (cont && (d.from.kind === 'cont' || target!.kind === 'cont')) commit(snap); else ctx.save(); }
     void inv; render();
+  }
+  // ---------------- contenedores compartidos: cada cambio se confirma contra lo que hay de verdad
+  function snapshot() { const inv = ctx.inv(); return { inv: JSON.stringify({ pockets: inv.pockets, pack: inv.pack, slots: inv.slots }), cont: cont ? JSON.parse(JSON.stringify(cont.items)) as ItemInst[] : [] }; }
+  function commit(snap: ReturnType<typeof snapshot>) {
+    if (!cont) return; const c = cont; const before = new Map(snap.cont.map((i) => [i.uid, i]));
+    const after = c.items; const afterIds = new Set(after.map((i) => i.uid));
+    const removed = snap.cont.filter((i) => !afterIds.has(i.uid)).map((i) => i.uid);
+    // nuevos (los puse yo) y movidos dentro de la caja (solo cuentan si siguen ahí: si otro se los llevó, no reaparecen)
+    const added = after.filter((i) => !before.has(i.uid));
+    const moved = after.filter((i) => { const b = before.get(i.uid); return b && (b.x !== i.x || b.y !== i.y || b.rot !== i.rot || b.qty !== i.qty); });
+    ctx.save();
+    ctx.commitContainer(c.id, removed, added, moved).then((ok) => {
+      if (ok) return;
+      // alguien se lo llevó primero: se deshace lo que hice
+      const inv = ctx.inv(); const o = JSON.parse(snap.inv); inv.pockets = o.pockets; inv.pack = o.pack; inv.slots = o.slots;
+      ctx.save(); ctx.log('> Someone else took it first.'); render();
+    });
+  }
+  function takeOne(it: ItemInst) {
+    if (!cont) return; if (!ctx.canSpend(ctx.inCombat() ? 2 : 0)) { ctx.log('> Taking items costs 2 AP, on your turn.'); return; }
+    const snap = snapshot(); const inv = ctx.inv(); const [pw, ph] = packSize(inv);
+    const keep = { x: it.x, y: it.y, rot: it.rot };
+    if (!((pw && autoPlace(inv.pack, pw, ph, it)) || autoPlace(inv.pockets, 4, 2, it))) { Object.assign(it, keep); ctx.log('> No room.'); return; }
+    if (ctx.inCombat()) ctx.spendAP(2);
+    cont.items.splice(cont.items.indexOf(it), 1); commit(snap); render();
   }
   function locate(it: ItemInst): Loc | null {
     const inv = ctx.inv();
@@ -230,13 +262,15 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
   $('.take').onclick = () => {
     if (!cont) return; if (!ctx.canSpend(ctx.inCombat() ? 2 : 0)) { ctx.log('> Taking items costs 2 AP, on your turn.'); return; }
     if (ctx.inCombat()) ctx.spendAP(2);
+    const snap = snapshot();
     const inv = ctx.inv(); const [pw, ph] = packSize(inv); let n = 0;
     for (const it of [...cont.items]) {
+      const keep = { x: it.x, y: it.y, rot: it.rot };
       const tryPut = () => (pw && autoPlace(inv.pack, pw, ph, it)) || autoPlace(inv.pockets, 4, 2, it);
-      if (tryPut()) { cont.items.splice(cont.items.indexOf(it), 1); n++; }
+      if (tryPut()) { cont.items.splice(cont.items.indexOf(it), 1); n++; } else Object.assign(it, keep);   // sin lugar: se queda igual en la caja
     }
     if (cont.items.length) ctx.log(`> Took ${n}. No room for the rest.`); else ctx.log(`> Took everything from ${cont.label}.`);
-    ctx.save(); ctx.saveContainer(cont.id, cont.items); render();
+    commit(snap); render();
   };
   let open = false;
   const ui: InvUI = {

@@ -250,6 +250,12 @@ export function whisper(text: string) {
   el.addEventListener('click', () => el.remove()); document.getElementById('stage')!.appendChild(el); sfx('glitch');
 }
 
+/** franja grande en el centro: empieza o termina el combate */
+export function banner(title: string, sub: string, tone: 'red' | 'cyan') {
+  document.querySelectorAll('.banner').forEach((e) => e.remove());
+  const el = document.createElement('div'); el.className = `banner ${tone}`; el.innerHTML = `<b>${esc(title)}</b><small>${esc(sub)}</small>`;
+  document.getElementById('stage')!.appendChild(el); setTimeout(() => el.remove(), 3200);
+}
 /** alerta camuflada: parece un error del sistema cualquiera */
 export function sysAlert(text: string) {
   const el = document.createElement('div'); el.className = 'sysalert';

@@ -217,7 +217,9 @@ body { display: flex; align-items: center; justify-content: center; }
 .shipcfg input[type=checkbox] { width: auto; }
 #console { position: fixed; inset: 0; z-index: 1000; background: #000; }
 #console iframe { width: 100%; height: 100%; border: 0; }
-#console .back { position: absolute; left: 8px; bottom: 8px; z-index: 2; width: auto; padding: 0 10px; height: 24px; opacity: .85; }
+#console .cbar { position: absolute; left: 0; right: 0; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; padding: 6px 8px; background: linear-gradient(rgba(0,0,0,.85), transparent); pointer-events: none; }
+#console .back { pointer-events: auto; width: auto; padding: 0 12px; height: 26px; font-size: 9px; color: #ffdb73; }
+#console .ctime { font: 18px 'VT323'; color: #8fd3dc; text-shadow: 0 0 4px #000; }
 #jumpfx { position: absolute; inset: 0 0 100px 0; z-index: 45; display: grid; place-content: center; text-align: center; pointer-events: none; }
 #jumpfx.warp { background: radial-gradient(circle, rgba(60,240,255,.25), #02060a 70%); animation: warp 1.2s ease-in infinite; }
 #jumpfx.tear { background: #05010a; animation: tear .09s infinite; }
@@ -293,3 +295,10 @@ body { display: flex; align-items: center; justify-content: center; }
 /* el menú siempre por encima de la pantalla de criosueño */
 #panels .hw { z-index: 60; }
 #jumpfx .dmwake { display: flex; gap: 8px; justify-content: center; margin-top: 14px; } #jumpfx .dmwake .key { width: auto; padding: 0 10px; height: 20px; }
+
+/* franja de inicio y fin de combate */
+.banner { position: absolute; left: 0; right: 0; top: 112px; z-index: 30; pointer-events: none; text-align: center; padding: 6px 0 7px; background: linear-gradient(90deg, transparent, rgba(4,9,11,.88) 20%, rgba(4,9,11,.88) 80%, transparent);
+  animation: bannerin 3.2s steps(16) forwards; }
+.banner b { display: block; font: 30px/26px 'VT323'; letter-spacing: 6px; } .banner small { font: 15px 'VT323'; color: #b9b199; }
+.banner.red b { color: #ff5847; text-shadow: 0 0 8px rgba(255,88,71,.6); } .banner.cyan b { color: #8fd3dc; text-shadow: 0 0 8px rgba(67,183,199,.6); }
+@keyframes bannerin { 0% { opacity: 0; } 8%, 80% { opacity: 1; } 100% { opacity: 0; } }

@@ -64,7 +64,7 @@ export class Actor {
   setDead(d: boolean, instant = false) {
     if (d === this.dead) return; this.dead = d;
     if (d) { this.path = []; this.moving = false; this.anim = 'death'; this.animT = instant ? performance.now() - 10000 : performance.now(); if (!instant && this.view.visible) sfx('death'); }
-    else { this.anim = 'walk'; }
+    else { this.anim = 'walk'; this.spr.rotation = 0; this.spr.y = 0; this.spr.x = 0; this.spr.tint = 0xffffff; this.fx?.clear(); }
   }
   tick(now: number) {
     if (this.path.length && this.from) {
@@ -76,7 +76,8 @@ export class Actor {
         if (!this.path.length) { this.moving = false; this.onArrive?.(); }
       }
     }
-    const useIdle = this.anim === 'walk' && !this.moving && this.sp.frames.idle;
+    // el dron no usa los cuadros de muerte de la hoja: cae con su propia animación (droneDeath)
+    const useIdle = ((this.anim === 'walk' && !this.moving) || (this.flying && this.dead)) && this.sp.frames.idle;
     const fr = useIdle ? this.sp.frames.idle : (this.sp.frames[this.anim] ?? this.sp.frames.walk); const a = useIdle ? this.sp.def.anims.idle : this.sp.def.anims[this.anim];
     const dir = Math.min(this.dir, fr.length - 1);
     let f = 0;
@@ -84,7 +85,26 @@ export class Actor {
     else { const n = Math.floor((now - this.animT) / (1000 / a.fps)); f = a.loop ? n % a.frames : Math.min(n, a.frames - 1);
       if (!a.loop && n >= a.frames + 4 && this.anim !== 'death') this.anim = 'walk'; }
     this.spr.texture = fr[dir][f];
-    if (this.flying) this.spr.y = Math.round(Math.sin(now / 300) * 2);
+    if (this.flying && this.dead) this.droneDeath(now);
+    else if (this.flying) { this.spr.y = Math.round(Math.sin(now / 300) * 2); this.spr.rotation = 0; this.spr.tint = 0xffffff; this.fx?.clear(); }
+  }
+  /** muerte del dron: chispazo, cae girando, rebota y queda humeando */
+  private fx?: Graphics;
+  private droneDeath(now: number) {
+    const t = now - this.animT; if (!this.fx) { this.fx = new Graphics(); this.view.addChild(this.fx); }
+    const g = this.fx; g.clear();
+    const fall = 14; // px hasta el piso
+    if (t < 350) { // chispazo y temblor
+      this.spr.x = Math.round(Math.sin(t / 15) * 2); this.spr.tint = Math.floor(t / 60) % 2 ? 0xffffff : 0xff9a6a;
+      for (let i = 0; i < 6; i++) { const a = i * 1.05 + t / 40; const r = 6 + (t / 350) * 16; g.moveTo(Math.cos(a) * 4, -22 + Math.sin(a) * 4).lineTo(Math.cos(a) * r, -22 + Math.sin(a) * r).stroke({ color: 0xffdb73, alpha: 1 - t / 350, width: 1 }); }
+      g.circle(0, -22, 8 * (1 - t / 350)).fill({ color: 0xffffff, alpha: 0.8 * (1 - t / 350) });
+    } else if (t < 900) { // cae girando
+      const k = (t - 350) / 550; this.spr.x = 0; this.spr.y = Math.round(fall * k * k); this.spr.rotation = 0.25 * k; this.spr.tint = 0xb0a8a0;
+    } else if (t < 1150) { // rebote
+      const k = (t - 900) / 250; this.spr.y = Math.round(fall - Math.sin(k * Math.PI) * 4); this.spr.rotation = 0.25 + 0.05 * k;
+    } else { this.spr.y = fall; this.spr.rotation = 0.3; this.spr.tint = 0x6e6a66; }
+    // humo que sube del casco caído
+    if (t > 900) for (let i = 0; i < 3; i++) { const p = ((now / 1400) + i / 3) % 1; g.circle(Math.sin(p * 6 + i) * 3, fall - 22 - p * 22, 2 + p * 4).fill({ color: 0x9a9590, alpha: 0.35 * (1 - p) }); }
   }
   destroy() { this.view.destroy({ children: true }); this.label.remove(); }
 }

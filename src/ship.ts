@@ -173,6 +173,7 @@ export class Ship {
   }
   /** reloj de la fase de planeación: franja en la placa y resolución automática */
   private clock() {
+    this.consoleWatch();
     const s = this.s; if (s.phase !== 'chase') return;
     const left = (s.deadline || 0) - Date.now(); const pend = this.pending(s);
     const span = this.bridge.querySelector('.plate span') as HTMLElement | null;
@@ -226,7 +227,7 @@ export class Ship {
     // la fragata por el ventanal: aparece en la persecución y se acerca con cada ronda (y con su ventaja); se sacude al recibir un impacto
     const near = s.phase === 'dock' ? 0 : Math.min(1.0, 0.42 + 0.1 * (Math.max(1, s.round) + (s.adv || 0)));
     const hit = s.hitT && Date.now() - s.hitT < 1500;
-    const foeImg = s.phase === 'dock' ? '' : `<img class="custodia${hit ? ' hit' : ''}${s.phase !== 'chase' ? ' far' : ''}" src="${BASE}ui/custodia.png" style="--k:${near.toFixed(2)}">`;
+    const foeImg = s.phase === 'dock' || s.foe.hull <= 0 ? '' : `<img class="custodia${hit ? ' hit' : ''}${s.phase !== 'chase' ? ' far' : ''}" src="${BASE}ui/custodia.png" style="--k:${near.toFixed(2)}">`;
     const cargo = (s.cargo || []).map((k) => CARGO[k]?.name).filter(Boolean).join(' · ');
     this.bridge.innerHTML = `<div class="scene">${foeImg}<img class="room" src="${BASE}ui/${BRIDGE_ART}"></div><div class="plate">MLR-7 // BRIDGE<span>${stepName}</span></div>
       <div class="status">
@@ -341,6 +342,11 @@ export class Ship {
         this.g.net.log(`> The FN CUSTODIA takes ${raw}: shields ${sh0}→${sh}, hull ${h0}→${hull}.${hull < h0 ? ' Debris sprays from her flank.' : ''}`);
       }
     }
+    // la Custodia destrozada deja de perseguirlos: se puede saltar ya
+    if (this.s.foe.hull <= 0) {
+      this.set('charges', JUMP_CHARGES); this.set('phase', 'jump'); this.set('plan', {});
+      this.g.net.log('> The FN CUSTODIA breaks apart in a silent bloom of fire. Nothing between you and the jump. Purge 2 systems and plot it.'); sfx('boom'); return;
+    }
     // navegación
     let charges = s.charges + (p.nav?.ok && !s.broken?.nav ? 1 : 0) + (s.route === 'void' ? 1 : 0);
     charges = Math.min(JUMP_CHARGES, charges); if (charges !== s.charges) { this.set('charges', charges); this.g.net.log(`> JUMP DRIVE: ${charges}/${JUMP_CHARGES} charges.`); }
@@ -429,18 +435,29 @@ export class Ship {
     } catch { /* sin almacenamiento: la consola usa sus valores */ }
     this.closeConsole();
     const f = document.createElement('div'); f.id = 'console';
-    f.innerHTML = `<button class="key back">◂ BACK TO BRIDGE</button><iframe src="${BASE}consoles/${STATIONS.find((x) => x.id === st)!.file}.html" title="${st}"></iframe>`;
-    f.dataset.st = st; f.querySelector('.back')!.addEventListener('click', () => this.closeConsole());
-    document.body.appendChild(f); this.frame = f;
+    f.innerHTML = `<div class="cbar"><button class="key back">◂ BACK TO BRIDGE (ESC)</button><span class="ctime"></span></div><iframe src="${BASE}consoles/${STATIONS.find((x) => x.id === st)!.file}.html" title="${st}"></iframe>`;
+    f.dataset.st = st; f.dataset.key = `${this.s.phase}:${this.s.round}`; f.querySelector('.back')!.addEventListener('click', () => this.closeConsole());
+    // ESC dentro de la consola (el iframe es del mismo sitio)
+    const ifr = f.querySelector('iframe')!; ifr.addEventListener('load', () => { try { ifr.contentWindow!.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.closeConsole(); }); } catch { /* */ } });
+    document.body.appendChild(f); this.frame = f; this.clock();
   }
-  closeConsole() { this.frame?.remove(); this.frame = undefined; }
+  closeConsole(msg?: string) { if (!this.frame) return; this.frame.remove(); this.frame = undefined; if (msg) this.g.localLog(msg); }
+  /** si la ronda se resolvió mientras alguien jugaba su consola, vuelve al puente (antes se quedaba atorado ahí) */
+  private consoleWatch() {
+    const f = this.frame; if (!f) return; const s = this.s; const st = f.dataset.st as Station;
+    const k = `${s.phase}:${s.round}`;
+    if (f.dataset.key !== k && !(s.phase === 'jump' && st === 'nav')) return this.closeConsole('> The round resolved while you were at the console. Back to the bridge.');
+    const t = f.querySelector('.ctime') as HTMLElement | null;
+    if (t) t.textContent = s.phase === 'chase' ? `ROUND ${s.round} · ${fmt((s.deadline || 0) - Date.now())} LEFT${s.plan?.[st] ? ' · DONE ✓' : ''}` : s.phase === 'jump' ? 'PLOT THE JUMP' : 'PRACTICE';
+  }
   /** la consola avisa su resultado (parche en public/consoles: postMessage al terminar) */
   private onConsoleMessage(m: { nox?: string; title?: string; desc?: string } | null) {
     if (!m || typeof m !== 'object' || !m.nox) return;
     const st = this.frame?.dataset.st as Station | undefined; if (!st) return;
     const s = this.s;
     if (m.nox === 'jump') { if (s.phase === 'jump') { this.closeConsole(); this.plotJump(); } return; }
-    if (m.nox !== 'console' || !this.canPlan(st)) return;   // fuera de la planeación: solo práctica
+    if (m.nox !== 'console') return;
+    if (!this.canPlan(st)) { if (s.phase === 'chase') this.closeConsole(s.plan?.[st] ? '> Already sent this round.' : '> Too late for this round.'); return; }   // fuera de la planeación: solo práctica
     const t = (m.title || '').toUpperCase(), d = m.desc || ''; const mods = { ...s.mods };
     if (st === 'eng') {
       const r = d.match(/SHIELDS \+(\d+) · ENGINES \+(\d+) · WEAPONS \+(\d+)/); if (r) { mods.S = +r[1]; mods.E = +r[2]; mods.W = +r[3]; }

@@ -90,8 +90,11 @@ export interface Net {
   log(e: string | Omit<LogEntry, 't'>): void;
   onWorld(cb: (w: World) => void): void;
   setWorld(path: string, value: unknown): void;   // ej. 'doors/blockc/c05'
+  /** cambio atómico: fn recibe el valor actual y devuelve el nuevo, o undefined para abortar. true si se escribió */
+  transact(path: string, fn: (cur: any) => any): Promise<boolean>;
   world(): World;
 }
+function getPath(obj: any, path: string) { let o = obj; for (const k of path.split('/')) { if (o == null) return null; o = o[k]; } return o ?? null; }
 
 function setPath(obj: any, path: string, value: unknown) {
   const ks = path.split('/'); let o = obj;
@@ -151,6 +154,12 @@ class LocalNet implements Net {
     setPath(this.w, path, v); localStorage.setItem('nox-world', JSON.stringify(this.w));
     this.ch.postMessage({ type: 'world', path, value: v }); this.emitW();
   }
+  async transact(path: string, fn: (cur: any) => any) {
+    // localStorage es compartido y síncrono entre pestañas: se lee lo último que escribió cualquiera
+    const fresh = JSON.parse(localStorage.getItem('nox-world') || 'null') || this.w;
+    const next = fn(clone(getPath(fresh, path))); if (next === undefined) return false;
+    this.setWorld(path, next); return true;
+  }
   world() { return this.w; }
   private emitP() { for (const cb of this.pcb) cb({ ...this.players }); }
   private emitL() { for (const cb of this.lcb) cb(this.logs); }
@@ -199,6 +208,11 @@ class FirebaseNet implements Net {
   setWorld(path: string, value: unknown) {
     const { ref, set } = this.fb; setPath(this.w, path, value === undefined ? null : clone(value));
     set(ref(this.db, `world/${path}`), value === undefined ? null : clone(value));
+  }
+  async transact(path: string, fn: (cur: any) => any) {
+    const { ref, runTransaction } = this.fb;
+    try { const r = await runTransaction(ref(this.db, `world/${path}`), (cur: any) => { const n = fn(cur); return n === undefined ? undefined : clone(n); });
+      if (r.committed) setPath(this.w, path, r.snapshot.val()); return !!r.committed; } catch { return false; }
   }
   world() { return this.w; }
 }

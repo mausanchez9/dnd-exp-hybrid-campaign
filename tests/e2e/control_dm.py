@@ -64,10 +64,14 @@ async def main():
             if not cur: break
             if cur=='TEAM':
                 await a.wait_for_timeout(300); await a.evaluate("() => window.nox.myTurn() && window.nox.endTurn()"); await a.wait_for_timeout(700); continue
+            if cur=='e:drone1':   # el dron lo mueve siempre la máquina (marca zona y dispara)
+                await dm.wait_for_timeout(2500); continue
             await dm.wait_for_timeout(600)
+            now=await dm.evaluate("() => { const c=window.nox.combat(); return c ? window.nox.curId(c) : null }")
+            if now!=cur: continue
             check(await dm.evaluate("() => window.nox.sel")==cur, f'al llegar el turno de {cur} queda seleccionado')
             if not wrong:
-                other=await dm.evaluate(f"() => window.nox.units().find(u => u !== '{cur}' && !window.nox.isDead(u))")
+                other=await dm.evaluate(f"() => window.nox.units().find(u => u !== '{cur}' && u !== 'e:drone1' && !window.nox.isDead(u))")
                 await dm.evaluate(f"() => window.nox.selectUnit('{other}', false)")
                 apb=await dm.evaluate("() => window.nox.combat().ap")
                 await rclick_world(dm, 0.0, -3.0, 500)

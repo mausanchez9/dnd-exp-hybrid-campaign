@@ -4,7 +4,7 @@ import { Board, loadMap, loadSprite, Actor, type MapData } from './board';
 import { type Hex, key, hexDist, facing } from './hex';
 import type { Net, PlayerState, World, EnemyState, CombatState, LogEntry, DmgEvent, DmCmd } from './net';
 import { BG_ITEMS, bgKey, ITEMS, LOOT, ENEMIES, FISTS, ZONES, LOOKS, enemyTag, mkItem, rollDice, bon, type Sheet, type ItemInst, type Zone } from './data';
-import { type Inv, createInvUI, type InvUI, activeWeapon, attackBonus, hitChance, armorDR, findItem, removeItem, carryMax, weight, autoPlace, packSize } from './inventory';
+import { type Inv, createInvUI, type InvUI, activeWeapon, attackBonus, hitChance, armorDR, findItem, removeItem, carryMax, weight, autoPlace, packSize, fits } from './inventory';
 import { Hud } from './hudui';
 import * as UI from './panels';
 import { Trading } from './trade';
@@ -56,6 +56,14 @@ export class Game {
     this.inv = createInvUI(document.getElementById('inv')!, L, {
       inv: () => this.save.inv, sheet: () => this.sheet, body: () => this.save.body, save: () => { this.persist(); this.updateHud(); },
       saveContainer: (id, items) => this.net.setWorld(`containers/${id}`, { items, opened: true }), log: (t) => this.localLog(t),
+      commitContainer: (id, removed, added, moved) => this.net.transact(`containers/${id}`, (cur) => {
+        const items: ItemInst[] = (cur?.items || []).slice();
+        if (removed.some((u) => !items.some((i) => i.uid === u))) return undefined;   // ya no está: lo tomó otro
+        const mv = moved.filter((m) => items.some((i) => i.uid === m.uid));   // movidos que siguen en la caja
+        const keep = items.filter((i) => !removed.includes(i.uid) && !mv.some((a) => a.uid === i.uid));
+        for (const a of [...mv, ...added]) { if (fits(keep, 8, 6, a, a.x, a.y)) keep.push(a); else if (!autoPlace(keep, 8, 6, a)) return undefined; }
+        return { items: keep, opened: true };
+      }),
       useItem: (it) => this.useItem(it), inCombat: () => !!this.combat(), spendAP: (n) => this.spendAP(n), canSpend: (n) => this.canSpend(n), enemyDef: () => 12,
     });
     this.me = { uid: this.net.uid, name: this.sheet.name, dm: this.dm, map: this.save.map, q: 0, r: 0, dir: 2, moving: false, t: Date.now(),
@@ -143,14 +151,17 @@ export class Game {
   }
   /** ruta que se detiene antes de una casilla ocupada: nadie termina encima de otro */
   pathFor(from: Hex, to: Hex, mover: string) {
-    const occ = this.occupied(mover); const p = this.board!.map.path(from, to, occ);
-    if (p.length > 1 && occ.has(key(to.q, to.r))) p.pop();
+    const occ = this.occupied(mover);
+    // los reclusos pasan a través de otros reclusos (no se estorban), pero no pueden terminar encima de nadie
+    const block = mover.startsWith('p:') ? this.occupied(mover, true) : occ;
+    const p = this.board!.map.path(from, to, block);
+    while (p.length > 1 && occ.has(key(p[p.length - 1].q, p[p.length - 1].r))) p.pop();
     return p;
   }
-  occupied(except?: string) {
+  occupied(except?: string, enemiesOnly = false) {
     const s = new Set<string>(); const b = this.board; if (!b) return s;
     // posición compartida, no la de la animación: un personaje que todavía camina en pantalla ya ocupa su destino
-    for (const [id, a] of b.actors) if (id !== except && !this.isDead(id) && !(id === this.myId() && this.dm)) { const h = this.hexOf(id) || a.hex; s.add(key(h.q, h.r)); }
+    for (const [id, a] of b.actors) if (id !== except && !this.isDead(id) && !(id === this.myId() && this.dm) && !(enemiesOnly && id.startsWith('p:'))) { const h = this.hexOf(id) || a.hex; s.add(key(h.q, h.r)); }
     return s;
   }
 
@@ -174,7 +185,10 @@ export class Game {
     this.world = w; const b = this.board; if (!b || this.loading) return;
     // sonidos: puertas que cambian y el combate que empieza en mi mapa
     const ds = w.doors[b.data.id] || {}; if (Object.keys(b.data.doors).some((id) => !!ds[id]?.open !== !!b.doorOpen[id])) sfx('door');
-    const fight = !!(w.combat?.active && w.combat.map === b.data.id); if (fight && !this.wasFight) sfx('alarm'); this.wasFight = fight;
+    const fight = !!(w.combat?.active && w.combat.map === b.data.id);
+    if (fight && !this.wasFight) { sfx('alarm'); UI.banner('COMBAT', 'Everyone acts at once. 75 seconds.', 'red'); }
+    if (!fight && this.wasFight) { const why = ((w as any).combatEnd?.msg || '> The fighting stops.').replace(/^> /, ''); UI.banner('COMBAT OVER', why, 'cyan'); sfx('beep'); }
+    this.wasFight = fight;
     b.setDoors(w.doors[b.data.id]); this.syncEnemies(); this.refreshFog();
     // daño recibido
     const box = w.dmg?.[this.net.uid];
@@ -286,14 +300,31 @@ export class Game {
       this.preview.slice(1).forEach((h, i) => g.poly(h.poly.flat()).fill({ color: i < lim ? 0x43b7c7 : 0xff5847, alpha: 0.18 }).stroke({ color: i < lim ? 0x8fd3dc : 0xff5847, alpha: 0.55, width: 1 }));
     }
     // granada: casillas que alcanza la explosión (rojo si no se puede lanzar ahí)
+    if (this.throwing && mine) {
+      // alcance del lanzamiento: casillas a las que se puede tirar
+      const from = this.hexOf(this.myId())!; const R = ITEMS[this.throwing.id].grenade?.range || 6;
+      for (const h of b.map.hexes) if (!h.b && hexDist(from, h) <= R && b.isVisible(h) && b.los(from.wx, from.wy, h.wx, h.wy)) g.poly(h.poly.flat()).fill({ color: 0xff9a3a, alpha: 0.07 }).stroke({ color: 0xff9a3a, alpha: 0.22, width: 1 });
+    }
     if (this.throwing && this.hover && mine) {
-      const from = this.hexOf(this.myId())!; const ok = hexDist(from, this.hover) <= 6 && b.los(from.wx, from.wy, this.hover.wx, this.hover.wy);
+      const from = this.hexOf(this.myId())!; const ok = hexDist(from, this.hover) <= (ITEMS[this.throwing.id].grenade?.range || 6) && b.los(from.wx, from.wy, this.hover.wx, this.hover.wy);
       for (const h of b.map.hexes) if (hexDist(h, this.hover) <= 1 && b.los(this.hover.wx, this.hover.wy, h.wx, h.wy)) g.poly(h.poly.flat()).fill({ color: ok ? 0xff7a0d : 0xff5847, alpha: ok ? 0.28 : 0.12 }).stroke({ color: ok ? 0xffb15a : 0xff5847, alpha: 0.7, width: 1 });
     }
+    // salidas y puertas: casillas resaltadas para que se vea a dónde ir
+    const slow = 0.5 + 0.5 * Math.sin(performance.now() / 400);
+    for (const ex of b.data.exits) for (const h of b.map.hexes) if (Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && (b.isVisible(h) || this.dm))
+      g.poly(h.poly.flat()).fill({ color: b.doorOpen[ex.door] ? 0x3cd17a : 0xff7a2a, alpha: 0.12 + 0.12 * slow }).stroke({ color: b.doorOpen[ex.door] ? 0x6fe09a : 0xffa04a, alpha: 0.75, width: 1 });
+    for (const h of b.map.hexes) if (h.door && !b.doorOpen[h.door] && (b.isVisible(h) || this.dm) && !b.data.exits.some((ex) => Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65))
+      g.poly(h.poly.flat()).stroke({ color: 0xffa04a, alpha: 0.25 + 0.35 * slow, width: 1 });
     // zonas marcadas por el dron (parpadean)
     const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 120);
     for (const [mid, m] of Object.entries(this.world.marks || {})) if (m && m.map === b.data.id && !this.isDead('e:' + mid)) for (const [q, r] of m.hexes) {
       const h = b.map.get(q, r); if (h) g.poly(h.poly.flat()).fill({ color: 0xff2a1a, alpha: 0.18 + 0.22 * pulse }).stroke({ color: 0xff5847, alpha: 0.9, width: 1 });
+    }
+    // DM: el enemigo al que le toca (rojo, late) y el que tiene seleccionado (amarillo)
+    if (this.dm) {
+      const c = this.combat(); const cur = c && c.phase !== 'team' && c.map === b.data.id ? c.order[c.turn] : '';
+      if (cur && cur.startsWith('e:')) { const h = this.hexOf(cur); if (h) { g.poly(h.poly.flat()).fill({ color: 0xff3b2a, alpha: 0.15 + 0.25 * pulse }).stroke({ color: 0xff5847, alpha: 1, width: 2 }); } }
+      if (this.sel && this.sel !== cur) { const h = this.hexOf(this.sel); if (h) g.poly(h.poly.flat()).fill({ color: 0xffdb73, alpha: 0.18 }).stroke({ color: 0xffdb73, alpha: 0.95, width: 2 }); }
     }
     if (this.hover) g.poly(this.hover.poly.flat()).stroke({ color: this.hover.b ? 0xff5847 : 0xffdb73, alpha: 0.9, width: 1 });
     if (mine) g.poly(mine.hex.poly.flat()).stroke({ color: 0x8fd3dc, alpha: 0.6, width: 1 });
@@ -464,7 +495,14 @@ export class Game {
   openContainer(id: string, label: string, loot: [string, Partial<ItemInst>?][] | undefined) {
     let c = this.world.containers?.[id];
     if (this.save.body.dead) return;
-    if (!c) { const list: ItemInst[] = []; for (const [iid, extra] of loot || []) autoPlace(list, 8, 6, mkItem(iid, extra)); c = { items: list, opened: true }; this.net.setWorld(`containers/${id}`, c); }
+    if (!c) {
+      // se crea una sola vez aunque dos reclusos lo abran a la vez (antes cada uno creaba el suyo y el botín se duplicaba)
+      const list: ItemInst[] = []; for (const [iid, extra] of loot || []) autoPlace(list, 8, 6, mkItem(iid, extra));
+      this.net.transact(`containers/${id}`, (cur) => (cur ? undefined : { items: list, opened: true })).then(() => {
+        const now = this.world.containers?.[id]; if (now) this.inv.open({ id, label, items: JSON.parse(JSON.stringify(now.items || [])) });
+      });
+      return;
+    }
     const items = JSON.parse(JSON.stringify(c.items || [])) as ItemInst[];
     this.inv.open({ id, label, items });
   }
@@ -473,6 +511,7 @@ export class Game {
   // ================================================================ objetos
   useItem(it: ItemInst, quick = false) {
     const d = ITEMS[it.id]; const body = this.save.body; if (body.dead) return;
+    if (!findItem(this.save.inv, (x) => x.uid === it.uid)) return;   // no se usa lo que está en un contenedor (duplicaba objetos)
     if ((d.weapon || d.type === 'armor' || d.type === 'bag') && this.combat() && !this.spendAP(2)) return;
     if (d.type === 'med') {
       if (this.combat() && !this.spendAP(quick ? 2 : 4)) return;
@@ -482,7 +521,10 @@ export class Game {
       this.net.log(`> ${this.sheet.name} uses ${d.name}${heal ? ` (+${heal} HP)` : ''}${d.stopsBleed ? ', bleeding stopped' : ''}.`);
       this.persist(); this.updateHud(); this.inv.refresh(); return;
     }
-    if (d.type === 'grenade') { this.throwing = it; this.localLog('> Click a hex to throw the grenade (4 AP). ESC cancels.'); this.inv.close(); return; }
+    if (d.type === 'grenade') {
+      const cost = d.grenade!.ap; if (this.combat() && !this.canSpend(cost)) return this.localLog(`> Throwing needs ${cost} AP${this.myTurn() ? ` (you have ${this.apOf(this.myId())})` : ', on your turn'}.`);
+      this.throwing = it; this.localLog(`> ${d.name}: click a hex inside the orange area (${cost} AP). ESC cancels.`); this.inv.close(); UI.closeAll(); return;
+    }
     if (d.weapon) { // equipar en la ranura que corresponda
       const inv = this.save.inv; const slot = d.weapon.skill === 'MELEE' ? 'melee' : (!inv.slots.primary ? 'primary' : d.weapon.two ? 'primary' : 'secondary');
       const prev = inv.slots[slot]; removeItem(inv, it.uid); inv.slots[slot] = it;
@@ -628,7 +670,7 @@ export class Game {
     }
     return this.teamPhase(nc);
   }
-  endCombat(msg = '> Combat over.') { this.net.setWorld('combat', null); this.net.log(msg); }
+  endCombat(msg = '> Combat over.') { this.net.setWorld('combatEnd', { msg, t: Date.now() }); this.net.setWorld('combat', null); this.net.log(msg); }
   /** termina mi parte de la fase de equipo, o el turno del enemigo actual */
   endTurn() {
     const c = this.combat(); if (!c) return;
@@ -888,19 +930,27 @@ export class Game {
   }
   die() { const body = this.save.body; body.hp = 0; body.dead = true; this.board?.actors.get(this.myId())?.setDead(true); this.net.log(`> ${this.sheet.name} IS DEAD.`); }
   throwGrenade(h: Hex) {
-    const it = this.throwing; this.throwing = null; if (!it) return;
+    const it = this.throwing; if (!it) return; const gd = ITEMS[it.id].grenade!;
     const b = this.board!, from = this.hexOf(this.myId())!;
-    if (hexDist(from, h) > 6) return this.localLog('> Too far to throw.');
+    // fuera de alcance: se sigue apuntando (antes se cancelaba sin avisar bien)
+    if (hexDist(from, h) > gd.range) return this.localLog(`> Too far to throw (${hexDist(from, h)}/${gd.range}).`);
     if (!b.los(from.wx, from.wy, h.wx, h.wy)) return this.localLog('> No line of sight for the throw.');
+    if (!findItem(this.save.inv, (x) => x.uid === it.uid)) { this.throwing = null; return; }
+    this.throwing = null;
     if (!this.combat()) this.startCombat(`${this.sheet.name} throws a grenade!`);
-    if (this.combat() && !this.spendAP(4)) return;
-    removeItem(this.save.inv, it.uid); this.persist();
+    if (this.combat() && !this.spendAP(gd.ap)) return this.localLog(`> Not enough AP to throw (${gd.ap}).`);
+    removeItem(this.save.inv, it.uid); this.persist(); this.inv.refresh();
     this.net.setWorld('fx', { t: Date.now(), from: [from.q, from.r], to: [h.q, h.r], kind: 'boom', map: b.data.id, hit: true });
     // la onda no atraviesa muros y el fantasma del DM no cuenta
     const isDM = (id: string) => id.startsWith('p:') && (id === this.myId() ? this.dm : !!this.players[id.slice(2)]?.dm);
     const victims = [...b.actors.keys()].filter((id) => { const vh = this.hexOf(id); return vh && hexDist(vh, h) <= 1 && !this.isDead(id) && !isDM(id) && b.los(h.wx, h.wy, vh.wx, vh.wy); });
-    const dmg = rollDice('2d6').total; this.net.log({ text: `> BOOM! Grenade: ${dmg} damage to ${victims.length} target(s).`, dice: { d: dmg, mod: 0, who: 'GRENADE', crit: 'hit' } });
-    for (const v of victims) this.applyHit(v, { dmg, zone: 'torso', bleed: 1, stun: false, from: 'GRENADE', t: Date.now() });
+    const emp = it.id === 'emp'; const dmg = rollDice(gd.dmg).total;
+    this.net.log({ text: `> BOOM! ${ITEMS[it.id].name}: ${dmg} damage to ${victims.length} target(s).`, dice: { d: dmg, mod: 0, who: emp ? 'EMP' : 'GRENADE', crit: 'hit' } });
+    for (const v of victims) {
+      const machine = v.startsWith('e:') && !!ENEMIES[this.world.enemies[v.slice(2)]?.kind]?.flying;
+      const n = emp && machine ? rollDice('3d6').total : dmg; if (n !== dmg) this.net.log(`> The EMP fries ${this.entityName(v)} (${n}).`);
+      this.applyHit(v, { dmg: n, zone: 'torso', bleed: emp ? 0 : 1, stun: emp, from: emp ? 'EMP' : 'GRENADE', t: Date.now() });
+    }
   }
   showFx(fx: any) {
     const b = this.board!; const from = b.map.get(fx.from[0], fx.from[1]), to = b.map.get(fx.to[0], fx.to[1]); if (!from || !to) return;
