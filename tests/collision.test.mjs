@@ -7,6 +7,7 @@ const out = path.join(os.tmpdir(), 'nox-hex-test.mjs');
 buildSync({ entryPoints: ['src/hex.ts'], format: 'esm', outfile: out, logLevel: 'warning' });
 const { HexMap, segDist, WALL_MARGIN } = await import(out);
 let fail = 0; const ok = (c, m) => { if (!c) { fail++; console.log('  FAIL', m); } };
+const ALL = {};
 const IDS = ['blockc', 'guard', 'hangar', 'corridor', 'infirmary', 'mess', 'control', 'yard', 'mlr7'].filter((id) => fs.existsSync(`public/maps/${id}/map.json`));
 for (const id of IDS) {
   const d = JSON.parse(fs.readFileSync(`public/maps/${id}/map.json`, 'utf8'));
@@ -16,6 +17,7 @@ for (const id of IDS) {
   console.log(id, 'hexes', d.hexes.length, 'walkable', walk.length);
   for (const h of walk) if (!h.door) ok(d.walls.every((w) => segDist(h.wx, h.wy, w) >= WALL_MARGIN), `${id} hex ${h.wx},${h.wy} pegado a un muro`);
   const reach = (from) => { const seen = new Set([from]); const q = [from]; while (q.length) { const h = q.shift(); for (const n of map.neighbors(h)) if (!seen.has(n)) { seen.add(n); q.push(n); } } return seen; };
+  ALL[id] = { d, map, reach };
   const spawns = [d.spawns.default, ...(d.spawns.cells || [])];
   for (const sp of spawns) {
     const s = map.nearestWorld(sp[0], sp[1]); const R = reach(s);
@@ -31,4 +33,12 @@ for (const id of IDS) {
     for (let i = 0; i < cells.length; i++) { const R = reach(cells[i]); for (let j = 0; j < cells.length; j++) if (i !== j) ok(!R.has(cells[j]), `${id}: la celda ${i} conecta con la celda ${j} a través del muro`); }
   }
 }
-console.log(fail ? `${fail} FALLAS` : 'OK colisiones'); process.exit(fail ? 1 : 0);
+console.log(fail ? `${fail} FALLAS` : 'OK colisiones'); process.exit(fail ? 1 : 0);// al cruzar una puerta se aparece en un lugar libre y conectado con el resto del mapa de destino
+for (const [id, { d }] of Object.entries(ALL)) for (const ex of d.exits) {
+  const T = ALL[ex.to]; if (!T || !ex.spawn) continue;
+  const s = T.map.nearestWorld(ex.spawn[0], ex.spawn[1]);
+  ok(Math.hypot(s.wx - ex.spawn[0], s.wy - ex.spawn[1]) < 0.8, `${id} → ${ex.to}: el punto de llegada ${ex.spawn} cae en un lugar sólido`);
+  const def = T.map.nearestWorld(T.d.spawns.default[0], T.d.spawns.default[1]);
+  ok(T.reach(s).has(def), `${id} → ${ex.to}: desde la llegada ${ex.spawn} no se llega al resto del mapa`);
+}
+

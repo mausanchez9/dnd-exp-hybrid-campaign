@@ -168,6 +168,8 @@ export const LOOT: Record<string, [string, Partial<ItemInst>?][]> = {
   guard_b: [['baton'], ['stim']],
   drone: [],
   brann: [['rifle', { ammo: 12 }], ['key_hangar'], ['ammo556', { qty: 20 }]],
+  // lo que cada recluso escondió bajo el colchón (2 dic: el combate de celdas era a puño limpio)
+  bunk1: [['shiv'], ['ration']], bunk2: [['pipe'], ['bandage']], bunk3: [['shiv'], ['pills']], bunk4: [['pipe'], ['photo']], bunk5: [['shiv'], ['bandage']],
   // lugares nuevos (1 dic)
   maint: [['toolkit'], ['wire'], ['crowbar'], ['bandage']],
   meds: [['medkit'], ['bandage'], ['bandage'], ['pills'], ['biogel']],

@@ -61,6 +61,8 @@ export class Actor {
   }
   get wx() { return this.hex.wx; } get wy() { return this.hex.wy; }
   place(x: number, y: number) { this.view.position.set(Math.round(x), Math.round(y)); }
+  /** casillas que faltan del camino actual */
+  get remaining() { return this.path.length; }
   walk(path: Hex[]) { if (path.length < 2 || this.dead) return; this.path = path.slice(1); this.from = path[0]; this.t0 = performance.now(); this.moving = true; this.anim = 'walk'; }
   stop() { this.path = []; this.moving = false; if (this.from) { this.hex = this.from; this.place(this.hex.x, this.hex.y); } }
   /** la muerte es un estado: mientras dead sea true ninguna otra animación la reemplaza */

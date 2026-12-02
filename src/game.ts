@@ -1,5 +1,5 @@
 // Núcleo del juego: mapas, jugadores, interacción, combate.
-import { Application, Container, Graphics, Rectangle } from 'pixi.js';
+import { Application, Container, Graphics, Rectangle, Text } from 'pixi.js';
 import { Board, loadMap, loadSprite, Actor, type MapData } from './board';
 import { type Hex, key, hexDist, facing } from './hex';
 import type { Net, PlayerState, World, EnemyState, CombatState, LogEntry, DmgEvent, DmCmd } from './net';
@@ -10,7 +10,8 @@ import * as UI from './panels';
 import { Trading } from './trade';
 import { Ship } from './ship';
 import * as NPC from './npc';
-import { sfx } from './sfx';
+import { Atmos } from './atmos';
+import { sfx, ambient } from './sfx';
 
 const W = 640, SCENE_H = 310;
 type SpriteSet = Awaited<ReturnType<typeof loadSprite>>;
@@ -65,7 +66,7 @@ export class Game {
         for (const a of [...mv, ...added]) { if (fits(keep, 8, 6, a, a.x, a.y)) keep.push(a); else if (!autoPlace(keep, 8, 6, a)) return undefined; }
         return { items: keep, opened: true };
       }),
-      useItem: (it) => this.useItem(it), inCombat: () => !!this.combat(), spendAP: (n) => this.spendAP(n), canSpend: (n) => this.canSpend(n), enemyDef: () => 12,
+      useItem: (it) => this.useItem(it), inCombat: () => !!this.combatHere(), spendAP: (n) => this.spendAP(n), canSpend: (n) => this.canSpend(n), enemyDef: () => 12,
     });
     this.me = { uid: this.net.uid, name: this.sheet.name, dm: this.dm, map: this.save.map, q: 0, r: 0, dir: 2, moving: false, t: Date.now(),
       ...this.save.body, def: this.sheet.def, ini: this.sheet.ini, ap: 5 + bon(this.sheet.attrs.AGI), weapon: '', atk: 0, aboard: !!this.save.aboard, look: this.save.look || 'inmate' };
@@ -90,6 +91,19 @@ export class Game {
     const worldC = this.app.stage.getChildByLabel('world') as Container;
     if (this.board) { this.tracer.parent?.removeChild(this.tracer); worldC.removeChild(this.board.root); this.board.destroy(); }
     const b = new Board(data, tex); this.board = b; worldC.addChild(b.root); b.top.addChild(this.tracer);
+    this.atmos = new Atmos(); this.atmos.attach(b);
+    // letreros sobre cada salida: a dónde lleva esa puerta
+    for (const ex of data.exits) {
+      const [x, y] = b.project(ex.at[0], ex.at[1], 2.9); const sign = new Text({ text: ex.label || ex.to.toUpperCase(), style: { fontFamily: 'Silkscreen', fontSize: 7, fill: 0x6fe09a, stroke: { color: 0x000000, width: 3 }, letterSpacing: 1 } });
+      sign.anchor.set(0.5); sign.position.set(Math.round(x), Math.round(y)); sign.alpha = 0.85; b.top.addChild(sign);
+    }
+    // y sobre cada terminal o punto de habilidad (caja de fusibles, consola, sombra del muro...), un letrero ámbar
+    for (const t of data.terminals || []) {
+      if (t.id.startsWith('st_')) continue;
+      const [x, y] = b.project((t.rect[0] + t.rect[2]) / 2, (t.rect[1] + t.rect[3]) / 2, 1.9);
+      const sign = new Text({ text: '◆ ' + t.label, style: { fontFamily: 'Silkscreen', fontSize: 7, fill: 0xffb21e, stroke: { color: 0x000000, width: 3 } } });
+      sign.anchor.set(0.5); sign.position.set(Math.round(x), Math.round(y)); sign.alpha = 0.8; b.top.addChild(sign);
+    }
     b.fogOn = !this.dm; b.setDoors(this.world.doors[id]);
     this.ensureEnemies(data); this.ensureNpcs(data);
     let h: Hex | undefined = at ? b.map.get(at[0], at[1]) : undefined;
@@ -109,6 +123,10 @@ export class Game {
     if (this.dm) { mine.view.alpha = 0.35; mine.label.textContent = 'DM'; }
     this.syncPlayers(); this.syncEnemies(); this.syncNpcs();
     this.refreshFog(); b.centerOn(h.x, h.y, false);
+    ambient(id, !!(this.world.combat?.active && this.world.combat.map === id), this.world.ship?.phase === 'chase' && id === 'mlr7');
+    if (!this.dm) { let seen = false; try { seen = !!localStorage.getItem('nox-tips'); localStorage.setItem('nox-tips', '1'); } catch { /* */ }
+      if (!seen) setTimeout(() => UI.banner('HOW TO PLAY', 'Click the floor to walk · click doors, boxes and people to use them · I inventory · MAP to see where everyone is', 'cyan', 9000), 2500); }
+    if (id === 'blockc' && !this.dm && !findItem(this.save.inv, (it) => !!ITEMS[it.id]?.weapon)) setTimeout(() => this.localLog('> You are unarmed. Something is hidden under your mattress: click your BUNK.'), 1500);
     this.persist(); this.loading = false; this.updateHud();
     this.localLog(`> ${data.name}`); UI.refreshRoster(this);
   }
@@ -135,13 +153,21 @@ export class Game {
   }
   /** el jugador elige su aspecto (hasta que lleguen los personajes definitivos) */
   async setLook(look: string) { this.save.look = look; this.me.look = look; this.persist(); await this.loadLook(look); this.remakeMe(); }
+  atmos = new Atmos();
+  /** segundos que la mesa espera al DM antes de que la máquina mueva al enemigo */
+  static DM_IDLE = 20;
+  /** casillas a las que un enemigo te ve y empieza el combate */
+  static SIGHT = 11; private dmIdle = { key: '', t: 0, ap: 0 };
+  private partyT = 0;
+  /** después de un Sigilo exitoso, los enemigos no te ven por un rato */
+  hiddenUntil = 0;
   private talkSeen = Date.now(); private heatSteps = 0;
   flag(k: string) { return !!this.world.flags?.[k]; }
   /** llevar a mi recluso a la casilla libre más cercana a un punto (atajos) */
   teleportNear(wx: number, wy: number) {
     const b = this.board!; const occ = this.occupied(this.myId());
     const h = b.map.hexes.filter((x) => !x.b && !occ.has(key(x.q, x.r))).sort((p, q) => Math.hypot(p.wx - wx, p.wy - wy) - Math.hypot(q.wx - wx, q.wy - wy))[0]; if (!h) return;
-    const a = b.actors.get(this.myId())!; a.stop(); a.hex = h; a.place(h.x, h.y); this.onMyStep(h);
+    const a = b.actors.get(this.myId())!; a.stop(); a.hex = h; a.place(h.x, h.y); this.preview = []; this.onMyStep(h);
   }
   /** NPCs del mapa: se crean una vez en el mundo compartido */
   ensureNpcs(data: MapData) {
@@ -220,6 +246,7 @@ export class Game {
     if (fight && !this.wasFight) { sfx('alarm'); UI.banner('COMBAT', 'Everyone acts at once. 75 seconds.', 'red'); }
     if (!fight && this.wasFight) { const why = ((w as any).combatEnd?.msg || '> The fighting stops.').replace(/^> /, ''); UI.banner('COMBAT OVER', why, 'cyan'); sfx('beep'); }
     this.wasFight = fight;
+    ambient(b.data.id, fight, w.ship?.phase === 'chase' && (b.data.id === 'mlr7' || !!this.save.aboard));
     b.setDoors(w.doors[b.data.id]); this.syncEnemies(); this.syncNpcs(); this.refreshFog();
     // el DM habla con un retrato
     if (w.talk && w.talk.t > this.talkSeen && (!w.talk.map || w.talk.map === b.data.id) && !this.dm) { this.talkSeen = w.talk.t; NPC.showNarration(this, w.talk); }
@@ -274,11 +301,13 @@ export class Game {
     const now = performance.now();
     for (const a of b.actors.values()) {
       a.tick(now);
-      const vis = a.id === this.myId() || a.id.startsWith('p:') || b.isVisible(a.hex) || this.dm;
+      const vis = a.id === this.myId() || a.id.startsWith('p:') || a.id.startsWith('n:') || b.isVisible(a.hex) || this.dm;   // los NPCs no se esconden en la niebla
       a.view.visible = vis; a.label.style.display = vis && !this.isDead(a.id) ? '' : 'none'; a.label.classList.toggle('sel', a.id === this.sel);
       a.label.style.left = `${Math.round(a.view.x - b.camX)}px`; a.label.style.top = `${Math.round(a.view.y - b.camY) - 64}px`;
     }
-    b.sort(); this.updateTeamClock();
+    b.sort(); this.updateTeamClock(); if (!this.dm && now - this.partyT > 500) { this.partyT = now; UI.party(this); }
+    const cb = this.world.combat; this.atmos.alarm = b.data.id === 'blockc' && (!!this.world.sealed?.blockc?.west || (!!cb && cb.map === 'blockc' && cb.round >= 4));
+    this.atmos.tick(now);
     const mine = b.actors.get(this.myId());
     if (mine && b.follow) b.centerOn(mine.view.x, mine.view.y);
     this.drawOverlay();
@@ -292,7 +321,18 @@ export class Game {
       if (c.phase === 'team') {
         const left = Math.max(0, Math.ceil(((c.deadline || 0) - Date.now()) / 1000)); const n = Object.keys(c.pap || {}).length; const d = Object.keys(c.done || {}).filter((k) => c.done![k]).length;
         t = `ROUND ${c.round} · TEAM PHASE · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} · ${d}/${n} READY${this.myTurn() ? ` · YOU: ${this.apOf(this.myId())} AP` : ''}`; cls = left <= 15 ? 'team hurry' : 'team';
-      } else { t = `ROUND ${c.round} · ENEMY PHASE · ${this.entityName(c.order[c.turn] || '')}`; cls = 'enemy'; }
+      } else {
+        t = `ROUND ${c.round} · ENEMY PHASE · ${this.entityName(c.order[c.turn] || '')}`; cls = 'enemy';
+        // si el DM no mueve a su enemigo en 20 s, la máquina lo hace (antes la mesa se quedaba esperando)
+        const cur = c.order[c.turn] || ''; const key = `${c.round}:${c.turn}`;
+        if (this.dm && !c.ai && cur.startsWith('e:')) {
+          if (this.dmIdle.key !== key) this.dmIdle = { key, t: Date.now(), ap: c.ap };
+          if (c.ap !== this.dmIdle.ap) this.dmIdle.t = Date.now(), this.dmIdle.ap = c.ap;
+          const left = Math.ceil((this.dmIdle.t + Game.DM_IDLE * 1000 - Date.now()) / 1000);
+          t += left > 0 ? ` · AUTO IN ${left}` : ' · AUTO';
+          if (left <= 0 && !this.aiBusy && !this.isDead(cur)) { this.aiBusy = true; this.dmIdle.t = Date.now() + 1e9; this.enemyAI(cur).finally(() => (this.aiBusy = false)); }
+        }
+      }
       if (c.map === 'blockc' && c.round >= 4 && c.round <= 6) { t += ` · LOCKDOWN IN ${7 - c.round}`; cls += ' hurry'; }
       if (c.map === 'blockc' && this.world.sealed?.blockc?.west) t += ' · WEST DOOR SEALED';
     }
@@ -341,6 +381,12 @@ export class Game {
     if (this.throwing && this.hover && mine) {
       const from = this.hexOf(this.myId())!; const ok = hexDist(from, this.hover) <= (ITEMS[this.throwing.id].grenade?.range || 6) && b.los(from.wx, from.wy, this.hover.wx, this.hover.wy);
       for (const h of b.map.hexes) if (hexDist(h, this.hover) <= 1 && b.los(this.hover.wx, this.hover.wy, h.wx, h.wy)) g.poly(h.poly.flat()).fill({ color: ok ? 0xff7a0d : 0xff5847, alpha: ok ? 0.28 : 0.12 }).stroke({ color: ok ? 0xffb15a : 0xff5847, alpha: 0.7, width: 1 });
+    }
+    // terminales: contorno que late cuando estás cerca
+    const myh = this.hexOf(this.myId());
+    for (const t of b.data.terminals || []) if (myh && Math.hypot(myh.wx - (t.rect[0] + t.rect[2]) / 2, myh.wy - (t.rect[1] + t.rect[3]) / 2) < 6) {
+      const pts: number[] = []; for (const [wx, wy, wz] of [[t.rect[0], t.rect[1], 0], [t.rect[2], t.rect[1], 0], [t.rect[2], t.rect[3], 0], [t.rect[0], t.rect[3], 0]]) pts.push(...b.project(wx, wy, wz));
+      g.poly(pts).stroke({ color: 0xffb21e, alpha: 0.3 + 0.4 * (0.5 + 0.5 * Math.sin(performance.now() / 300)), width: 1 });
     }
     // salidas y puertas: casillas resaltadas para que se vea a dónde ir
     const slow = 0.5 + 0.5 * Math.sin(performance.now() / 400);
@@ -429,7 +475,7 @@ export class Game {
     if (best) return best.hex;
     // contenedores: todo su volumen en pantalla es clicable (las casillas de debajo son sólidas)
     for (const ct of b.data.containers) if (b.boxHit(ct.rect, 1.3, px, py)) { const h = b.hexNearRect(ct.rect); if (b.isVisible(h) || this.dm) return h; }
-    for (const t of b.data.terminals || []) if (b.boxHit(t.rect, 1.3, px, py)) { const h = b.hexNearRect(t.rect); if (b.isVisible(h) || this.dm) return h; }
+    for (const t of b.data.terminals || []) if (b.boxHit(t.rect, 1.6, px, py)) return b.hexNearRect(t.rect);   // los terminales no se mueven: se pueden clicar aunque estén en la niebla
     return b.pick(sx, sy);
   }
   click(shift = false) {
@@ -447,12 +493,14 @@ export class Game {
     if (inCombatHere && !this.myTurn() && !this.dm) return this.localLog('> Not your turn.');
     // NPC: hablar
     const npc = this.actorAt(h, (a) => a.id.startsWith('n:'));
-    if (npc && !this.dm) return this.interactWhenAdjacent(h, [h.wx - 1.2, h.wy - 1.2, h.wx + 1.2, h.wy + 1.2], () => NPC.talkTo(this, npc.id.slice(2)));   // se puede hablar a través de las rejas
+    if (npc && !this.dm) return this.interactWhenAdjacent(h, [h.wx - 1.8, h.wy - 1.8, h.wx + 1.8, h.wy + 1.8], () => NPC.talkTo(this, npc.id.slice(2)));   // se puede hablar a través de las rejas
     // guardia rendido: se puede hablar con él
     const sur = [...b.actors.values()].find((a) => a.id.startsWith('e:') && a.hex === h && this.world.enemies[a.id.slice(2)]?.surrendered && !this.world.enemies[a.id.slice(2)]?.dead);
     if (sur && !this.dm && NPC.DIALOGS[sur.id === 'e:guard2' ? 'novato' : '']) return this.interactWhenAdjacent(h, [h.wx - 0.4, h.wy - 0.4, h.wx + 0.4, h.wy + 0.4], () => NPC.talkTo(this, 'novato'));
     // terminales y puntos de habilidad
-    const ti = b.rectAt(h.wx, h.wy, (b.data.terminals || []).map((t) => t.rect), 1.3);
+    // el terminal más cercano (antes ganaba el primero de la lista: clic en COMMS tomaba NAV)
+    const dRect = (r: number[]) => Math.hypot(Math.max(r[0] - h.wx, 0, h.wx - r[2]), Math.max(r[1] - h.wy, 0, h.wy - r[3]));
+    const tl = (b.data.terminals || []).map((t, i) => [dRect(t.rect), i]).filter(([d]) => d <= 1.3).sort((x, y) => x[0] - y[0]); const ti = tl.length ? tl[0][1] : -1;
     if (ti >= 0 && !this.dm) { const t = b.data.terminals![ti]; return this.interactWhenAdjacent(h, t.rect, () => NPC.useTerminal(this, t.id)); }
     // cadáver (botín)
     const corpse = [...b.actors.values()].find((a) => a.id.startsWith('e:') && a.hex === h && this.isDead(a.id));
@@ -475,7 +523,8 @@ export class Game {
     const c = this.combat();
     if (c && c.map === b.data.id && !this.dm) { const steps = Math.floor(this.apOf(this.myId()) / this.moveCost()); if (steps <= 0) return this.localLog('> No AP left. End your turn.'); p = p.slice(0, steps + 1); }
     if (weight(this.save.inv) > carryMax(this.sheet, this.save.inv) * 2) return this.localLog('> Overloaded. You cannot move.');
-    mine.stepMs = weight(this.save.inv) > carryMax(this.sheet, this.save.inv) ? 520 : 330;
+    // fuera de combate se camina más rápido (cruzar el pasillo tardaba 11 s)
+    const over = weight(this.save.inv) > carryMax(this.sheet, this.save.inv); mine.stepMs = over ? 520 : c && c.map === b.data.id ? 330 : 210;
     mine.walk(p); this.me.moving = true;
   }
   onMyStep(h: Hex) {
@@ -486,8 +535,16 @@ export class Game {
       this.save.body.hp -= 1; this.net.log(`> The red sun blisters ${this.sheet.name}'s skin (-1).`); if (this.save.body.hp <= 0) this.die(); this.updateHud();
     }
     this.publish(); this.refreshFog();
+    // un enemigo que te ve empieza el combate (antes el DM tenía que acordarse de pulsar START COMBAT)
+    if (!c && !this.dm && !this.save.body.dead && Date.now() > this.hiddenUntil) {
+      const bb = this.board!; const spotter = Object.values(this.world.enemies || {}).find((e) => e.map === bb.data.id && !e.dead && !e.surrendered && (() => {
+        const eh = bb.map.get(e.q, e.r); return !!eh && hexDist(eh, h) <= Game.SIGHT && bb.los(eh.wx, eh.wy, h.wx, h.wy); })());
+      if (spotter) { this.board!.actors.get(this.myId())?.stop(); this.startCombat(`> ${ENEMIES[spotter.kind].name} spots ${this.sheet.name}!`); return; }
+    }
     // salidas
-    const b = this.board!; for (const ex of b.data.exits) if (Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && b.doorOpen[ex.door]) {
+    // solo se cruza una salida si es el final del camino (antes, pasar por delante de una puerta abierta te sacaba del mapa)
+    const b = this.board!; const last = (b.actors.get(this.myId())?.remaining ?? 0) === 0;
+    for (const ex of b.data.exits) if (last && Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && b.doorOpen[ex.door]) {
       if (c && c.map === b.data.id) {
         if (c.map !== 'blockc') { this.localLog('> You cannot leave during combat.'); return; }
         // escapar del bloque C: sales del combate
@@ -506,7 +563,7 @@ export class Game {
     const b = this.board!, mine = b.actors.get(this.myId())!;
     const near = (x: Hex) => x.wx >= rect[0] - 1.0 && x.wx <= rect[2] + 1.0 && x.wy >= rect[1] - 1.0 && x.wy <= rect[3] + 1.0;
     if (near(mine.hex)) return fn();
-    if (this.combat() && !this.myTurn()) return;
+    if (this.combatHere() && !this.myTurn()) return;
     const cands = b.adjacentTo(rect, 1.0).filter((x) => !this.occupied(this.myId()).has(key(x.q, x.r)));
     let best: Hex[] = []; for (const c of cands) { const p = b.map.path(mine.hex, c, this.occupied(this.myId())); if (p.length > 1 && (!best.length || p.length < best.length)) best = p; }
     if (!best.length) return this.localLog('> Cannot reach it.');
@@ -516,7 +573,14 @@ export class Game {
   // ================================================================ puertas y contenedores
   useDoor(id: string) {
     const b = this.board!; const d = b.data.doors[id]; const open = !!b.doorOpen[id];
-    if (!open && this.world.sealed?.[b.data.id]?.[id] && !this.dm) return this.localLog('> Sealed by the lockdown. Only the control room can open it now.');
+    if (!open && this.world.sealed?.[b.data.id]?.[id] && !this.dm) {
+      if (this.combatHere()) return this.localLog('> Sealed by the lockdown. Survive first: then you can try to cut the seal.');
+      // fuera de combate: cortar el sello con ingeniería (o esperar al DM / la consola de control)
+      return UI.confirm(this, 'LOCKDOWN SEAL', 'The door is sealed by the lockdown.\nCut through the seal? (ENGINEERING 13, a few loud minutes)', () => {
+        if (this.skillRoll('ENGINEERING', 13, 'cuts through the lockdown seal')) { this.net.setWorld(`sealed/${b.data.id}/${id}`, null); this.net.setWorld(`doors/${b.data.id}/${id}`, { open: true }); this.net.log('> The seal gives way with a shriek of metal.'); }
+        else this.net.log('> The cutter sparks and dies. Someone else can try.');
+      });
+    }
     if (!open && d.locked && !this.unlocked(id) && !this.dm) {
       if (this.dm) return this.setDoor(id, true, `> DM unlocks ${d.label || 'the door'}.`);
       if (d.locked === 'dm') return this.localLog(`> ${d.label || 'Door'} is locked from the control room.`);
@@ -525,7 +589,7 @@ export class Game {
       if (d.hack) return UI.confirm(this, `${d.label || 'DOOR'} // LOCKED`, `Needs ${ITEMS[d.locked!]?.name || 'clearance'}.\nTry HACKING? (DC ${d.hack})`, () => {
         const r = this.skillRoll('HACKING', d.hack!, `hacks ${d.label}`); if (r) this.setDoor(id, true, '');
       });
-      return this.localLog(`> ${d.label || 'Door'} is locked.`);
+      sfx('locked'); return this.localLog(`> ${d.label || 'Door'} is locked.`);
     }
     if (this.combat() && !this.dm && !this.spendAP(2)) return;
     this.setDoor(id, !open, `> ${this.sheet.name} ${open ? 'closes' : 'opens'} ${d.label || 'the door'}.`);
@@ -544,6 +608,7 @@ export class Game {
     this.net.setWorld(`doors/${this.board!.data.id}/${id}`, { open }); if (msg) this.net.log(msg);
   }
   openContainer(id: string, label: string, loot: [string, Partial<ItemInst>?][] | undefined) {
+    sfx('open');
     let c = this.world.containers?.[id];
     if (this.save.body.dead) return;
     if (!c) {
@@ -573,7 +638,7 @@ export class Game {
       this.persist(); this.updateHud(); this.inv.refresh(); return;
     }
     if (d.type === 'grenade') {
-      const cost = d.grenade!.ap; if (this.combat() && !this.canSpend(cost)) return this.localLog(`> Throwing needs ${cost} AP${this.myTurn() ? ` (you have ${this.apOf(this.myId())})` : ', on your turn'}.`);
+      const cost = d.grenade!.ap; if (this.combatHere() && !this.canSpend(cost)) return this.localLog(`> Throwing needs ${cost} AP${this.myTurn() ? ` (you have ${this.apOf(this.myId())})` : ', on your turn'}.`);
       this.throwing = it; this.localLog(`> ${d.name}: click a hex inside the orange area (${cost} AP). ESC cancels.`); this.inv.close(); UI.closeAll(); return;
     }
     if (d.weapon) { // equipar en la ranura que corresponda
@@ -615,7 +680,7 @@ export class Game {
   myTurn() { return this.canAct(this.myId()) && !this.save.body.dead; }
   moveCost() { const z = this.save.body.zones; const leg = (zz: Zone) => (z[zz] || 0) >= this.save.body.maxhp * 0.5; return (leg('lleg') || leg('rleg') || weight(this.save.inv) > carryMax(this.sheet, this.save.inv)) ? 2 : 1; }
   spendAP(n: number, silent = false) {
-    const c = this.combat(); if (!c) return true;
+    const c = this.combatHere(); if (!c) return true;
     if (this.dm && this.curId(c).startsWith('e:')) { if (c.ap < n) return false; this.setAP(c.ap - n); return true; }
     if (!this.myTurn()) { if (!silent) this.localLog('> Not your turn.'); return false; }
     const ap = this.apOf(this.myId());
@@ -629,7 +694,7 @@ export class Game {
   applyDmCmd(c: DmCmd) {
     const b = this.save.body; const name = this.sheet.name;
     if (c.kind === 'heal' && !b.dead) {
-      const n = c.n ?? 5; b.hp = Math.min(b.maxhp, b.hp + n);
+      const n = c.n ?? 5; b.hp = Math.min(b.maxhp, b.hp + n); if (n > 0) sfx('heal');
       this.net.log(n < 0 ? `> ${name} takes ${-n} damage${c.from ? ` (${c.from})` : ''}.` : `> ${c.from || 'The DM'} patches up ${name} (+${n} HP).`);
       if (b.hp <= 0) this.die();
     }
@@ -651,7 +716,9 @@ export class Game {
     this.net.log('> Cell block C: all doors slide open.');
   }
   /** ¿puedo gastar n AP ahora? (fuera de combate siempre; los muertos nunca) */
-  canSpend(n: number) { if (this.save.body.dead) return false; const c = this.combat(); return !c || (this.myTurn() && this.apOf(this.myId()) >= n); }
+  /** el combate solo cuenta si es en mi mapa (antes un combate en otra sala trababa a todos: «Not your turn») */
+  combatHere() { const c = this.combat(); return c && c.map === this.board?.data.id ? c : null; }
+  canSpend(n: number) { if (this.save.body.dead) return false; const c = this.combatHere(); return !c || (this.myTurn() && this.apOf(this.myId()) >= n); }
   /** AP del turno actual. setWorld ya actualiza el mundo local al instante: no se vuelve a restar aquí (antes se restaba dos veces) */
   setAP(v: number) { this.net.setWorld('combat/ap', Math.max(0, v)); }
   isDead(id: string) {
@@ -764,7 +831,7 @@ export class Game {
       if (b.data.heat && this.save.inv.slots.armor?.id !== 'suit') { this.save.body.hp -= 1; this.net.log(`> The red sun burns ${this.sheet.name} (-1).`); if (this.save.body.hp <= 0) this.die(); this.persist(); this.updateHud(); }
       if (this.save.body.dead) return this.endTurn();
       if (this.save.body.stun) { this.save.body.stun = false; this.persist(); this.net.log(`> ${this.sheet.name} is stunned and loses the round.`); return this.endTurn(); }
-      this.localLog(`> TEAM PHASE. You have ${this.apOf(this.myId())} AP. END TURN when you are done.`); sfx('beep');
+      this.localLog(`> TEAM PHASE. You have ${this.apOf(this.myId())} AP. END TURN when you are done.`); sfx('turn');
     }
     if (c.map !== b.data.id) return;   // el control de enemigos solo corre en el tablero del combate
     // reclusos que llegan al mapa con el combate empezado entran al final del orden
@@ -952,7 +1019,11 @@ export class Game {
     const hit = d20 === 20 || (d20 !== 1 && d20 + mod >= vs);
     const z: Zone = zone || (['head', 'torso', 'torso', 'torso', 'torso', 'larm', 'rarm', 'lleg', 'lleg', 'rleg'] as Zone[])[rollDice('1d10').total - 1];
     const secret = attacker.startsWith('e:') && this.secret;
-    this.net.setWorld('fx', { t: Date.now(), from: [ah.q, ah.r], to: [th.q, th.r], kind: A.weapon.skill === 'MELEE' ? 'melee' : 'shot', map: b.data.id, hit, attacker, target: targetId });
+    // tipo de efecto según el arma (láser, descarga eléctrica, balas, cuerpo a cuerpo)
+    const wid = attacker === this.myId() ? activeWeapon(this.save.inv)?.id || '' : attacker.startsWith('e:') ? this.world.enemies[attacker.slice(2)]?.kind : '';
+    const wkind = A.weapon.skill === 'MELEE' ? 'melee' : wid === 'laser' ? 'laser' : wid === 'arc' || wid === 'drone' ? 'zap' : 'shot';
+    const fxKey = Date.now(); let fxDmg = 0;
+    const sendFx = () => this.net.setWorld('fx', { t: fxKey, from: [ah.q, ah.r], to: [th.q, th.r], kind: wkind, map: b.data.id, hit, attacker, target: targetId, dmg: fxDmg, crit: d20 === 20 });
     let text = `> ${A.name} → ${T.name}${zone ? ' (' + z.toUpperCase() + ')' : ''}: `;
     if (!hit) { text += d20 === 1 ? 'FUMBLE! ' : 'MISS.'; if (d20 === 1) this.setApOf(attacker, 0); }
     else {
@@ -961,8 +1032,10 @@ export class Game {
       const bleed = d20 === 20 || dmg >= Math.ceil((this.maxhpOf(targetId)) / 3) ? 1 : 0;
       const stun = !!A.weapon.stun && d20 >= A.weapon.stun;
       text += `${d20 === 20 ? 'CRITICAL! ' : 'HIT '}${z.toUpperCase()} for ${dmg}${bleed ? ', BLEEDING' : ''}${stun ? ', STUNNED' : ''}.`;
+      fxDmg = dmg; sendFx();
       this.applyHit(targetId, { dmg, zone: z, bleed, stun, from: A.name, t: Date.now() });
     }
+    if (!hit) sendFx();
     this.net.log({ text, secret, dice: { d: d20, mod, vs, who: A.name, crit: d20 === 20 ? 'crit' : d20 === 1 ? 'fumble' : hit ? 'hit' : 'miss' } });
   }
   maxhpOf(id: string) { return id.startsWith('e:') ? this.world.enemies[id.slice(2)].maxhp : id === this.myId() ? this.save.body.maxhp : this.players[id.slice(2)]?.maxhp || 10; }
@@ -1008,17 +1081,40 @@ export class Game {
       this.applyHit(v, { dmg: n, zone: 'torso', bleed: emp ? 0 : 1, stun: emp, from: emp ? 'EMP' : 'GRENADE', t: Date.now() });
     }
   }
+  /** texto que sube y se desvanece sobre el mapa */
+  floatText(x: number, y: number, text: string, color: number) {
+    const b = this.board; if (!b) return;
+    const t = new Text({ text, style: { fontFamily: 'VT323', fontSize: 16, fill: color, stroke: { color: 0x000000, width: 3 } } }); t.anchor.set(0.5); t.position.set(x, y); b.top.addChild(t);
+    const t0 = performance.now(); const step = () => { const k = (performance.now() - t0) / 900; t.y = y - k * 22; t.alpha = 1 - k * k; if (k < 1) requestAnimationFrame(step); else t.destroy(); }; step();
+  }
+  /** sacudida de cámara (explosiones, impactos fuertes) */
+  shake(px: number) {
+    const el = document.getElementById('game'); if (!el) return; let n = 0;
+    const id = setInterval(() => { el.style.transform = n++ > 7 ? '' : `translate(${(Math.random() - 0.5) * px}px, ${(Math.random() - 0.5) * px}px)`; if (n > 8) clearInterval(id); }, 30);
+  }
   showFx(fx: any) {
     const b = this.board!; const from = b.map.get(fx.from[0], fx.from[1]), to = b.map.get(fx.to[0], fx.to[1]); if (!from || !to) return;
     const att = [...b.actors.values()].find((a) => a.id === fx.attacker); if (att) { att.dir = facing(to.wx - from.wx, to.wy - from.wy); att.setAnim('shoot'); }
-    const g = this.tracer; let t = 0;
-    const draw = () => { g.clear(); t++;
-      if (fx.kind === 'shot') g.moveTo(from.x, from.y - 34).lineTo(to.x, to.y - 30).stroke({ color: 0xffdb73, alpha: 1 - t / 8, width: 1 });
-      if (fx.kind === 'boom') g.circle(to.x, to.y, 6 + t * 3).fill({ color: 0xff7a0d, alpha: 0.6 * (1 - t / 10) });
-      if (fx.hit && fx.kind !== 'boom') g.circle(to.x, to.y - 30, 3).fill({ color: 0xff5847, alpha: 1 - t / 8 });
-      if (t < 10) requestAnimationFrame(draw); else g.clear(); };
+    // efectos: fogonazo en el arma, trazador según el arma, chispas o sangre en el blanco, número de daño que sube
+    const g = new Graphics(); b.top.addChild(g); let t = 0;
+    const sx = from.x, sy = from.y - 34, ex = to.x + (fx.hit ? 0 : (Math.random() - 0.5) * 30), ey = to.y - 30 + (fx.hit ? 0 : (Math.random() - 0.5) * 16);
+    const sparks = Array.from({ length: fx.kind === 'boom' ? 18 : 8 }, () => ({ a: Math.random() * Math.PI * 2, v: 0.8 + Math.random() * 2.2 }));
+    const blood = fx.hit && String(fx.target || '').startsWith('p:') || (fx.hit && String(fx.target || '').startsWith('e:') && !ENEMIES[this.world.enemies[String(fx.target).slice(2)]?.kind]?.flying);
+    const draw = () => { g.clear(); t++; const k = t / 14;
+      if (fx.kind !== 'boom' && fx.kind !== 'melee' && t < 4) g.star(sx, sy, 5, 7 - t, 2).fill({ color: fx.kind === 'laser' ? 0x8fe8ff : 0xffe7a0, alpha: 1 - t / 4 });
+      if (fx.kind === 'shot' && t < 7) for (let i = 0; i < (fx.crit ? 3 : 1); i++) { const o = i * 3; g.moveTo(sx + o, sy).lineTo(ex + o, ey).stroke({ color: 0xffdb73, alpha: 1 - t / 7, width: 1 }); }
+      if (fx.kind === 'laser' && t < 9) { g.moveTo(sx, sy).lineTo(ex, ey).stroke({ color: 0x43e0ff, alpha: 0.35 * (1 - t / 9), width: 5 }); g.moveTo(sx, sy).lineTo(ex, ey).stroke({ color: 0xe6fbff, alpha: 1 - t / 9, width: 1.5 }); }
+      if (fx.kind === 'zap' && t < 9) { g.moveTo(sx, sy); for (let i = 1; i <= 7; i++) { const f = i / 7; g.lineTo(sx + (ex - sx) * f + (i < 7 ? (Math.random() - 0.5) * 12 : 0), sy + (ey - sy) * f + (i < 7 ? (Math.random() - 0.5) * 12 : 0)); } g.stroke({ color: 0xb9f2ff, alpha: 1 - t / 9, width: 1.5 }); }
+      if (fx.kind === 'boom') { g.circle(to.x, to.y - 6, 6 + t * 3).fill({ color: 0xffdb73, alpha: Math.max(0, 0.8 - t / 6) }); g.circle(to.x, to.y - 6, 4 + t * 4).fill({ color: 0xff7a0d, alpha: Math.max(0, 0.6 * (1 - t / 14)) });
+        g.circle(to.x, to.y - 10 - t * 1.5, 8 + t * 2).fill({ color: 0x3a3634, alpha: Math.max(0, 0.4 * (1 - t / 20)) }); }
+      if (fx.hit || fx.kind === 'boom') for (const p of sparks) { const r = 2 + p.v * t * 1.6; const yy = (fx.kind === 'boom' ? to.y - 6 : ey) + Math.sin(p.a) * r * 0.6 + t * t * 0.12;
+        g.rect((fx.kind === 'boom' ? to.x : ex) + Math.cos(p.a) * r, yy, 1.5, 1.5).fill({ color: fx.kind === 'boom' ? 0xffb21e : blood ? 0xa3221a : 0xffe7a0, alpha: Math.max(0, 1 - k) }); }
+      if (t < 20) requestAnimationFrame(draw); else g.destroy(); };
     draw();
-    sfx(fx.kind === 'boom' ? 'boom' : fx.kind === 'melee' ? 'melee' : 'shot'); if (fx.kind !== 'boom') setTimeout(() => sfx(fx.hit ? 'hit' : 'miss'), 140);
+    if (fx.kind === 'boom') this.shake(6);
+    // número de daño (o MISS) que sube sobre el blanco
+    if (fx.kind !== 'boom') this.floatText(to.x, to.y - 58, fx.hit ? `-${fx.dmg || ''}` + (fx.crit ? '!' : '') : 'MISS', fx.hit ? (fx.crit ? 0xffdb73 : 0xff5847) : 0x8fd3dc);
+    sfx(fx.kind === 'boom' ? 'boom' : fx.kind === 'melee' ? 'melee' : fx.kind === 'laser' ? 'laser' : fx.kind === 'zap' ? 'zap' : 'shot'); if (fx.kind !== 'boom') setTimeout(() => sfx(fx.hit ? 'hit' : 'miss'), 140);
     const tgt = [...b.actors.values()].find((a) => a.id === fx.target); if (tgt && fx.hit && !this.isDead(tgt.id)) setTimeout(() => tgt.setAnim('hit'), 150);
   }
 
@@ -1051,7 +1147,11 @@ export class Game {
       myTurn: this.myTurn(), inv: this.inv?.isOpen?.() ?? false,
       weapon: d ? { icon: d.icon, name: d.name, mode: d.weapon!.skill === 'MELEE' ? `SWING ${d.weapon!.ap}AP` : `SINGLE ${d.weapon!.ap}AP`, ammo: d.weapon!.mag ? `${w!.ammo ?? 0}/${d.weapon!.mag}` : '' } : null });
   }
-  localLog(t: string) { this.logs = [...this.logs, { text: t, t: Date.now(), local: true } as LogEntry].slice(-60); this.renderLog(); }
+  localLog(t: string) {
+    // el mismo aviso repetido seguido no llena el registro («Not your turn» ×5)
+    const last = this.logs[this.logs.length - 1]; if (last && (last as any).local && last.text === t && Date.now() - last.t < 4000) return;
+    this.logs = [...this.logs, { text: t, t: Date.now(), local: true } as LogEntry].slice(-60); this.renderLog();
+  }
   onLog(l: LogEntry[]) {
     const fresh = l.filter((e) => e.t > this.lastDice && e.dice && (!e.secret || this.dm));
     if (fresh.length && this.lastDice) UI.dice(fresh[fresh.length - 1].dice!);

@@ -5,6 +5,7 @@ import type { Game } from './game';
 import { ITEMS, mkItem } from './data';
 import { autoPlace, packSize, findItem } from './inventory';
 import { key } from './hex';
+import { sfx } from './sfx';
 
 const BASE = import.meta.env.BASE_URL;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -166,7 +167,7 @@ function frame(portrait: string, cam: string, name: string, role: string, body: 
 /** el recluso habla con un NPC (solo él ve el diálogo; los demás ven una línea en el registro) */
 export function talkTo(g: Game, npcId: string) {
   const D = DIALOGS[npcId]; if (!D) return;
-  g.net.log(`> ${g.sheet.name} talks to ${D.name}.`);
+  g.net.log(`> ${g.sheet.name} talks to ${D.name}.`); sfx('talk');
   show(g, npcId, D.start(g));
 }
 function cond(g: Game, c: string | undefined, want: boolean) {
@@ -229,7 +230,7 @@ function giveMe(g: Game, id: string) {
 export function showNarration(g: Game, t: { npc: string; text: string; t: number; map?: string }) {
   const N = NARRATORS[t.npc] || { name: t.npc.toUpperCase(), role: '', cam: 'CAM ?? · UNKNOWN' };
   const body = `<div class="dlg-say">${esc(t.text).replace(/\n/g, '<br>')}</div><ol class="dlg-opts"><li data-x="1">[Continue]</li></ol>`;
-  closeDialog(); const el = document.createElement('div'); el.id = 'dialog'; el.className = 'narr'; el.innerHTML = frame(t.npc, N.cam, N.name, N.role, body);
+  closeDialog(); sfx('talk'); const el = document.createElement('div'); el.id = 'dialog'; el.className = 'narr'; el.innerHTML = frame(t.npc, N.cam, N.name, N.role, body);
   document.getElementById('stage')!.appendChild(el); dlgEl = el; el.addEventListener('pointerdown', (e) => e.stopPropagation());
   el.querySelector('[data-x]')!.addEventListener('click', closeDialog);
   void g;
@@ -250,7 +251,7 @@ export function useTerminal(g: Game, id: string) {
   if (id === 'shadow') {
     // cruzar el patio pegado al muro: SIGILO 13. Bien: llegas a la puerta del hangar sin que la torre te vea
     const ok = g.skillRoll('STEALTH', 13, 'slips along the shadow of the wall');
-    if (ok) { const b = g.board!; const gate = b.data.exits.find((e) => e.to === 'hangar'); if (gate) g.teleportNear(gate.at[0] + 1.2, gate.at[1]); g.net.log(`> ${g.sheet.name} reaches the hangar gate unseen.`); }
+    if (ok) { g.hiddenUntil = Date.now() + 90000; const b = g.board!; const gate = b.data.exits.find((e) => e.to === 'hangar'); if (gate) g.teleportNear(gate.at[0] + 1.2, gate.at[1]); g.net.log(`> ${g.sheet.name} reaches the hangar gate unseen.`); }
     else if (!g.combat()) g.startCombat(`> The tower spots ${g.sheet.name}!`, true);
     return;
   }

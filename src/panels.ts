@@ -60,7 +60,9 @@ export function tooltip(g: Game, h: Hex | undefined, x: number, y: number) {
   const el = document.getElementById('tip')!; const b = g.board; if (!h || !b) { el.style.display = 'none'; return; }
   let txt = '', sub = '';
   const actor = [...b.actors.values()].find((a) => a.hex === h && (b.isVisible(h) || g.dm));
-  if (actor && actor.id.startsWith('e:')) { const e = g.world.enemies[actor.id.slice(2)]; const d = ENEMIES[e.kind];
+  if (actor && actor.id.startsWith('n:')) { txt = actor.label.textContent || 'NPC'; sub = 'TALK'; }
+  else if (actor && actor.id.startsWith('e:') && g.world.enemies[actor.id.slice(2)]?.surrendered) { txt = ENEMIES[g.world.enemies[actor.id.slice(2)].kind].name; sub = 'SURRENDERED · TALK'; }
+  else if (actor && actor.id.startsWith('e:')) { const e = g.world.enemies[actor.id.slice(2)]; const d = ENEMIES[e.kind];
     if (g.dm) { txt = `${enemyTag(e.id)} · ${d.name}`; sub = e.dead ? 'DEAD' : `${e.hp}/${e.maxhp} HP · ${g.sel === actor.id ? 'SELECTED' : 'CLICK: SELECT'}`; }
     else { txt = d.name; sub = e.dead ? 'DEAD · LOOT' : `${hpWord(e.hp, e.maxhp)} · ATTACK`; } }
   else if (actor && actor.id.startsWith('p:') && actor.id !== g.myId()) { const p = g.players[actor.id.slice(2)]; txt = p?.name || ''; sub = p ? hpWord(p.hp, p.maxhp) : '';
@@ -69,7 +71,9 @@ export function tooltip(g: Game, h: Hex | undefined, x: number, y: number) {
   else if (h.door) { const d = b.data.doors[h.door]; txt = d.label || 'DOOR'; sub = b.doorOpen[h.door] ? 'OPEN · SHIFT+CLICK CLOSES' : d.locked && !g.unlocked(h.door) ? 'LOCKED' : 'CLOSED · OPEN'; }
   else { const ci = b.rectAt(h.wx, h.wy, b.data.containers.map((c) => c.rect), 0.7); if (ci >= 0) { txt = b.data.containers[ci].label; sub = 'OPEN · LOOK'; }
     const ex = b.data.exits.find((e) => Math.hypot(h.wx - e.at[0], h.wy - e.at[1]) < 0.9); if (ex) { txt = '→ ' + ex.label; sub = b.doorOpen[ex.door] ? 'EXIT' : 'DOOR CLOSED'; }
-    if (b.data.board && b.rectAt(h.wx, h.wy, [b.data.board.rect], 0.4) >= 0) { txt = b.data.board.label; sub = 'BOARD'; } }
+    if (b.data.board && b.rectAt(h.wx, h.wy, [b.data.board.rect], 0.4) >= 0) { txt = b.data.board.label; sub = 'BOARD'; }
+    const tm = (b.data.terminals || []).find((t) => b.rectAt(h.wx, h.wy, [t.rect], 1.0) >= 0);
+    if (tm) { txt = tm.label; sub = tm.id.startsWith('st_') ? (g.world.ship?.stations?.[tm.id.slice(3) as 'eng'] ? 'STATION TAKEN · OPEN BRIDGE' : 'TAKE THIS STATION') : 'USE'; } }
   if (!txt) { el.style.display = 'none'; return; }
   el.style.display = 'block'; el.style.left = Math.min(x + 10, 560) + 'px'; el.style.top = Math.max(0, y - 22) + 'px';
   el.innerHTML = `<b>${esc(txt)}</b><br>${esc(sub)}`;
@@ -255,11 +259,21 @@ export function whisper(text: string) {
   el.addEventListener('click', () => el.remove()); document.getElementById('stage')!.appendChild(el); sfx('glitch');
 }
 
+/** franja de compañeros: nombre, vida y dónde están (si no es en tu mapa) */
+let partySig = '';
+export function party(g: Game) {
+  let el = document.getElementById('party'); if (!el) { el = document.createElement('div'); el.id = 'party'; document.getElementById('stage')!.appendChild(el); }
+  const names: Record<string, string> = { blockc: 'BLOCK C', corridor: 'CORRIDOR', infirmary: 'MED', mess: 'MESS', control: 'CONTROL', yard: 'YARD', guard: 'GUARD', hangar: 'HANGAR', mlr7: 'MLR-7' };
+  const ps = Object.values(g.players).filter((p) => !p.dm && p.uid !== g.net.uid);
+  const html = ps.map((p) => { const k = Math.max(0, Math.min(1, p.hp / (p.maxhp || 1)));
+    return `<div class="pm${p.dead ? ' dead' : ''}"><span>${esc(p.name)}</span><i><u style="width:${Math.round(k * 100)}%" class="${k < 0.34 ? 'low' : ''}"></u></i>${p.map !== g.board?.data.id ? `<small>${names[p.map] || p.map}</small>` : ''}</div>`; }).join('');
+  if (html === partySig) return; partySig = html; el.innerHTML = html;
+}
 /** franja grande en el centro: empieza o termina el combate */
-export function banner(title: string, sub: string, tone: 'red' | 'cyan') {
+export function banner(title: string, sub: string, tone: 'red' | 'cyan', ms = 3200) {
   document.querySelectorAll('.banner').forEach((e) => e.remove());
-  const el = document.createElement('div'); el.className = `banner ${tone}`; el.innerHTML = `<b>${esc(title)}</b><small>${esc(sub)}</small>`;
-  document.getElementById('stage')!.appendChild(el); setTimeout(() => el.remove(), 3200);
+  const el = document.createElement('div'); el.className = `banner ${tone}`; el.innerHTML = `<b>${esc(title)}</b><small>${esc(sub)}</small>`; el.style.animationDuration = ms + 'ms';
+  document.getElementById('stage')!.appendChild(el); setTimeout(() => el.remove(), ms);
 }
 /** alerta camuflada: parece un error del sistema cualquiera */
 export function sysAlert(text: string) {
@@ -286,11 +300,12 @@ export function echoWidget(g: Game) {
 
 // ------------------------------------------------------------------ sonido
 function soundRow() {
-  return `<div class="row snd"><button class="key mute">SOUND: ${sound.on ? 'ON' : 'OFF'}</button><label>VOLUME <input type="range" class="vol" min="0" max="100" value="${Math.round(sound.vol * 100)}"></label></div>`;
+  return `<div class="row snd"><button class="key mute">SOUND: ${sound.on ? 'ON' : 'OFF'}</button><label>VOLUME <input type="range" class="vol" min="0" max="100" value="${Math.round(sound.vol * 100)}"></label><label>AMBIENCE <input type="range" class="amb" min="0" max="100" value="${Math.round(sound.amb * 100)}"></label></div>`;
 }
 function bindSound(g: Game, el?: HTMLElement) {
   const root = el || (document.querySelector('#panels .hw') as HTMLElement); if (!root) return root;
   root.querySelector('.mute')?.addEventListener('click', (e) => { sound.set(!sound.on); (e.target as HTMLElement).textContent = `SOUND: ${sound.on ? 'ON' : 'OFF'}`; sfx('click'); });
+  root.querySelector('.amb')?.addEventListener('change', (e) => { sound.set(sound.on, sound.vol, +(e.target as HTMLInputElement).value / 100); });
   root.querySelector('.vol')?.addEventListener('change', (e) => { sound.set(sound.on, +(e.target as HTMLInputElement).value / 100); sfx('beep'); });
   void g; return root;
 }

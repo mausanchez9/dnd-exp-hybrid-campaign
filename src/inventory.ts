@@ -1,4 +1,5 @@
 // Inventario tipo Tarkov: rejillas, ranuras, contenedores compartidos. Interfaz en DOM sobre el panel renderizado.
+import { sfx } from './sfx';
 import { ITEMS, FISTS, type ItemInst, type Sheet, bon, ZONES, type Zone } from './data';
 
 export type SlotId = 'primary' | 'secondary' | 'melee' | 'armor' | 'back' | 'q1' | 'q2' | 'q3' | 'q4';
@@ -207,7 +208,7 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     const moved = after.filter((i) => { const b = before.get(i.uid); return b && (b.x !== i.x || b.y !== i.y || b.rot !== i.rot || b.qty !== i.qty); });
     ctx.save();
     ctx.commitContainer(c.id, removed, added, moved).then((ok) => {
-      if (ok) return;
+      if (ok) { if (removed.length) sfx('pickup'); return; }
       // alguien se lo llevó primero: se deshace lo que hice
       const inv = ctx.inv(); const o = JSON.parse(snap.inv); inv.pockets = o.pockets; inv.pack = o.pack; inv.slots = o.slots;
       ctx.save(); ctx.log('> Someone else took it first.'); render();

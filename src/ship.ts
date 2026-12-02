@@ -97,8 +97,8 @@ export class Ship {
   attempt(id: string, careful = false) {
     const c = this.g.world.challenge; const t = TASKS.find((x) => x.id === id); if (!c || !c.active || c.done || !t || c.tasks?.[id]) return;
     const skill = t.skills.slice().sort((a, b) => this.bonus(b) - this.bonus(a))[0];
-    const vac = id !== 'suits' && !c.tasks?.suits ? -2 : 0;
-    const ok = this.g.skillRoll(skill, t.dc, `${careful ? 'carefully ' : ''}tries to ${t.name.toLowerCase()}${vac ? ' (no suit: −2)' : ''}`, false, (careful ? 2 : 0) + vac);
+    const vac = id !== 'suits' && !c.tasks?.suits ? -1 : 0;
+    const ok = this.g.skillRoll(skill, t.dc, `${careful ? 'carefully ' : ''}tries to ${t.name.toLowerCase()}${vac ? ' (no suit: −1)' : ''}`, false, (careful ? 2 : 0) + vac);
     const succ = c.succ + (ok ? 1 : 0), fail = c.fail + (ok ? 0 : 1), done = succ >= 3 || fail >= 3, careful2 = (c.careful || 0) + (careful ? 1 : 0);
     if (ok) this.g.net.setWorld(`challenge/tasks/${id}`, true);
     this.g.net.setWorld('challenge/succ', succ); this.g.net.setWorld('challenge/fail', fail); this.g.net.setWorld('challenge/careful', careful2);
@@ -129,9 +129,9 @@ export class Ship {
     const dots = (n: number, cls: string) => [0, 1, 2].map((i) => `<i class="${i < n ? cls : ''}"></i>`).join('');
     const rows = TASKS.map((t) => {
       const best = t.skills.slice().sort((a, b) => this.bonus(b) - this.bonus(a))[0]; const done = !!c.tasks?.[t.id];
-      const vac = t.id !== 'suits' && !c.tasks?.suits ? -2 : 0; const b = this.bonus(best) + vac; const off = done || c.done || this.g.dm;
+      const vac = t.id !== 'suits' && !c.tasks?.suits ? -1 : 0; const b = this.bonus(best) + vac; const off = done || c.done || this.g.dm;
       const sg = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
-      return `<div class="task${done ? ' done' : ''}"><span>${t.name}</span><small>${t.skills.join(' / ')} · DC ${t.dc}${vac ? ' · NO SUIT −2' : ''}</small>
+      return `<div class="task${done ? ' done' : ''}"><span>${t.name}</span><small>${t.skills.join(' / ')} · DC ${t.dc}${vac ? ' · NO SUIT −1' : ''}</small>
         ${done ? '<b>✓</b>' : `<div class="tb"><button data-t="${t.id}"${off ? ' disabled' : ''}>FAST ${sg(b)}</button><button data-t="${t.id}" data-c="1"${off ? ' disabled' : ''}>CAREFUL ${sg(b + 2)}</button></div>`}</div>`;
     }).join('');
     const cargo = Object.entries(CARGO).map(([id, k]) => `<button class="cg${c.cargo?.includes(id) ? ' on' : ''}" data-cg="${id}"${c.done && !this.g.dm ? '' : ''}><span>${k.name}</span><small>${k.desc}</small></button>`).join('');
@@ -193,7 +193,7 @@ export class Ship {
         <img class="lf-bg" src="${BASE}maps/hangar/bg.png"><div class="lf-glow" style="left:${cx - 60}px;top:${ship.y + ship.h - 40}px"></div>
         <img class="lf-ship" src="${BASE}maps/hangar/sprites/occ_ship.png" style="left:${ship.x}px;top:${ship.y}px"></div>
       <div class="lf-txt"><b>MLR-7 // LAUNCH</b><small>CLAMPS RELEASED · MAIN ENGINES 100%</small></div><div class="lf-flash"></div>`;
-    sfx('alarm'); setTimeout(() => sfx('warp'), 900);
+    sfx('alarm'); setTimeout(() => sfx('launch'), 700);
     setTimeout(() => el.classList.add('fly'), 1100);
     setTimeout(() => el.classList.add('out'), 3600);
     setTimeout(() => el.remove(), 4600);
@@ -265,14 +265,15 @@ export class Ship {
     const near = s.phase === 'dock' ? 0 : Math.min(1.0, 0.42 + 0.1 * (Math.max(1, s.round) + (s.adv || 0)));
     const hit = s.hitT && Date.now() - s.hitT < 1500;
     const foeImg = s.phase === 'dock' || s.foe.hull <= 0 ? '' : `<img class="custodia${hit ? ' hit' : ''}${s.phase !== 'chase' ? ' far' : ''}" src="${BASE}ui/custodia.png" style="--k:${near.toFixed(2)}">`;
-    const cargo = (s.cargo || []).map((k) => CARGO[k]?.name).filter(Boolean).join(' · ');
+    const cargo = (s.cargo || []).map((k) => ({ fuel: 'FUEL', plates: 'ARMOR', ammo: 'AMMO' } as Record<string, string>)[k]).filter(Boolean).join(' · ');
     const pax = this.passengers();
-    this.bridge.innerHTML = `<div class="scene">${foeImg}<img class="room" src="${BASE}ui/${BRIDGE_ART}"></div><div class="plate">MLR-7 // BRIDGE<span>${stepName}</span></div>
-      <div class="status">
-        <div class="scr ship"><h5>MLR-7</h5><p>HULL ${s.mlr.hull}/${s.mlr.max}${s.damaged ? ' <b class="bad">BREACHED</b>' : ''}</p>${bar(s.mlr.hull, s.mlr.max)}<p class="dim">SHIELDS ${s.mlr.shields}/${MLR.shields} · DEF ${MLR.def}${s.mods.def + s.mods.E ? ` +${s.mods.def + s.mods.E}` : ''}${cargo ? ` · ${cargo}` : ''}${s.crew ? ' · WING B CREW' : ''}</p>${pax.length ? `<p class="dim">ABOARD: ${pax.join(', ')}</p>` : ''}</div>
+    const statusHtml = `<div class="status">
+        <div class="scr ship"><h5>MLR-7</h5><p>HULL ${s.mlr.hull}/${s.mlr.max}${s.damaged ? ' <b class="bad">BREACHED</b>' : ''}</p>${bar(s.mlr.hull, s.mlr.max)}<p class="dim">SHIELDS ${s.mlr.shields}/${MLR.shields} · DEF ${MLR.def}${s.mods.def + s.mods.E ? ` +${s.mods.def + s.mods.E}` : ''}</p><p class="dim" title="${esc(pax.join(', '))}">${[cargo, s.crew ? 'WING B' : '', pax.length ? `+${pax.length} ABOARD` : ''].filter(Boolean).join(' · ')}</p></div>
         <div class="scr jumpc"><h5>JUMP DRIVE</h5><div class="charges">${charges}</div><p class="dim">${s.charges}/${JUMP_CHARGES} CHARGES${s.adv ? ` · HEAD START ${s.adv}` : ''}</p></div>
         <div class="scr foe"><h5>FN CUSTODIA</h5>${s.phase === 'dock' ? '<p class="dim">NO CONTACT</p>' : `<p>HULL ${s.foe.hull}/${s.foe.max}</p>${bar(s.foe.hull, s.foe.max, 'red')}<p class="dim">SHIELDS ${s.foe.shields}/${FOE.shields} · DEF ${FOE.def}</p>${intent}`}</div>
-      ${this.schematic(s)}</div>${jumpPanel}
+      ${this.schematic(s)}</div>`;
+    this.bridge.innerHTML = `<div class="scene">${foeImg}<img class="room" src="${BASE}ui/${BRIDGE_ART}"></div><div class="plate">MLR-7 // BRIDGE<span>${stepName}</span></div>
+      ${s.phase === 'jump' ? '' : statusHtml}${jumpPanel}
       <div class="stations">${cards}</div>${dm}`;
     this.clock();
   }
@@ -307,7 +308,8 @@ export class Ship {
     this.g.net.setWorld('ship', { ...s, phase: 'chase', round: 1, step: 0, mods: noMods(), res: {}, plan: {}, cargo, crew, broken: {}, breaks: 0, spoofs: 0,
       charges: cargo.includes('fuel') ? 1 : 0, mlr: { hull: max, max, shields: MLR.shields }, deadline: Date.now() + CHASE_SECONDS * 1000 });
     this.g.net.log(`> CONTACT: FN CUSTODIA on intercept course. All stations: you have ${CHASE_SECONDS} seconds per round. Plan together.`);
-    for (let i = 0; i < s.adv; i++) this.volley(false, `head start ${i + 1}/${s.adv}`);
+    // ventaja de la fragata: como mucho 3 andanadas antes de empezar (con más, la nave llegaba deshecha a la ronda 1)
+    const adv = Math.min(3, s.adv || 0); for (let i = 0; i < adv; i++) this.volley(false, `head start ${i + 1}/${adv}`);
   }
   private plan(st: Station, e: Omit<PlanEntry, 'by'>) { this.set(`plan/${st}`, { by: this.me(), ...e }); }
   private canPlan(st: Station) { const s = this.s; const occ = s.stations?.[st]; return s.phase === 'chase' && !s.plan?.[st] && !s.broken?.[st] && (occ === this.me() || (this.g.dm && !occ)); }
