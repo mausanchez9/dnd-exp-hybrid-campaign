@@ -67,7 +67,7 @@ async def main():
         txt=await a.evaluate("() => document.getElementById('bridge').innerText")
         check('PLANNING' in txt and 'NEXT: CANNONS' in txt, 'la fragata anuncia su próximo ataque')
         # daño: al cruzar 20 se apaga un sistema; ING lo repara
-        await dm.evaluate("() => { window.nox.net.setWorld('ship/mlr/hull', 22); window.nox.net.setWorld('ship/breaks', 0); window.nox.net.setWorld('ship/broken', {}); window.nox.ship['damage'](3, 'test'); }"); await a.wait_for_timeout(400)
+        await dm.evaluate("() => { window.nox.net.setWorld('ship/mlr/hull', 22); window.nox.net.setWorld('ship/breaks', 0); window.nox.net.setWorld('ship/broken', {}); window.nox.ship['damage'](3, 'test'); }"); await a.wait_for_timeout(1200)
         br=await a.evaluate("() => Object.keys(window.nox.world.ship.broken||{}).filter(k=>window.nox.world.ship.broken[k])")
         check(len(br)==1, f'al bajar de 20 se apaga un sistema ({br})')
         await a.screenshot(path=f'{SHOTS}/74_sistema_caido.png')

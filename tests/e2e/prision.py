@@ -41,7 +41,7 @@ async def main():
         await a.keyboard.press('Escape'); await a.evaluate("() => document.getElementById('dialog')?.remove()")
         # --- consola de seguridad
         await goto(a,'control')
-        await dm.evaluate("() => { const e=window.nox.world.enemies.guard5; if (e) window.nox.net.setWorld('enemies/guard5', {...e, dead:true, hp:0}); window.nox.net.setWorld('combat', null); }"); await a.wait_for_timeout(500)
+        await dm.evaluate("() => { const e=window.nox.world.enemies.guard5; if (e) window.nox.net.setWorld('enemies/guard5', {...e, dead:true, hp:0}); window.nox.net.setWorld('combats', null); }"); await a.wait_for_timeout(500)
         await a.evaluate("() => { window.nox.save.sheet.skills.HACKING = 30; }")
         await a.evaluate("() => { const g=window.nox; const t=g.board.data.terminals.find(t=>t.id==='lockdown'); const h=g.board.map.hexes.filter(x=>!x.b).sort((p,q)=>Math.hypot(p.wx-(t.rect[0]+t.rect[2])/2,p.wy-t.rect[1]+0.8)-Math.hypot(q.wx-(t.rect[0]+t.rect[2])/2,q.wy-t.rect[1]+0.8))[0]; g.hover=h; g.click(); }")
         await a.wait_for_timeout(4000)

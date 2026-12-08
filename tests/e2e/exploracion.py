@@ -9,7 +9,7 @@ async def main():
         dm=await login(ctx,'MAURICIO',True,errs)
         a=await login(ctx,'VEGA',False,errs)
         # esta prueba es de puertas y botín: se quita a los guardias (si no, al salir de la celda empieza el combate)
-        await dm.evaluate("() => { const g=window.nox; for (const e of Object.values(g.world.enemies||{})) g.net.setWorld('enemies/'+e.id, {...e, dead:true, hp:0}); g.net.setWorld('combat', null); }"); await a.wait_for_timeout(500)
+        await dm.evaluate("() => { const g=window.nox; for (const e of Object.values(g.world.enemies||{})) g.net.setWorld('enemies/'+e.id, {...e, dead:true, hp:0}); g.net.setWorld('combats', null); }"); await a.wait_for_timeout(500)
         st=await a.evaluate("() => { const g=window.nox; const m=g.board.actors.get(g.myId()); return [m.hex.wx,m.hex.wy] }")
         cell=await dm.evaluate(f"""() => {{ const b=window.nox.board; let best=null,bd=1e9; for (const [id,d] of Object.entries(b.data.doors)) {{ if(!id.startsWith('c')) continue; const dd=Math.abs((d.rect[0]+d.rect[2])/2-({st[0]})); if(dd<bd){{bd=dd;best=id}} }} return best; }}""")
         await dm.evaluate(f"() => window.nox.setDoor('{cell}', true, '')"); await a.wait_for_timeout(500)

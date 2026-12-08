@@ -29,7 +29,7 @@ async def main():
         gw=await a.evaluate("() => window._g1")
         await click_world(a, gw[0], gw[1], 1500)
         await a.screenshot(path=f'{SHOTS}/05_combat.png')
-        await dm.evaluate("() => window.nox.net.setWorld('combat/ai', true)")
+        await dm.evaluate("() => window.nox.net.setWorld('combats/'+window.nox.combat().map+'/ai', true)")
         await a.evaluate("() => { window.hexd=(a,b)=>(Math.abs(a.q-b.q)+Math.abs(a.r-b.r)+Math.abs(a.q+a.r-b.q-b.r))/2 }")
         # dejar correr el combate: el jugador dispara si es su turno, si no espera
         brann_turn=False; maxr=0

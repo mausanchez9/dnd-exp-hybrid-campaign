@@ -359,3 +359,8 @@ body { display: flex; align-items: center; justify-content: center; }
 #party .pm { display: grid; grid-template-columns: 54px 40px auto; gap: 3px; align-items: center; background: rgba(4,9,11,.6); padding: 1px 4px; border-radius: 2px; font: 6px 'Silkscreen'; color: #8fd3dc; }
 #party .pm span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } #party .pm i { height: 3px; background: #1f3b40; } #party .pm u { display: block; height: 3px; background: #43b7c7; } #party .pm u.low { background: #ff5847; }
 #party .pm small { font: 6px 'Silkscreen'; color: #ffb21e; } #party .pm.dead { opacity: .45; text-decoration: line-through; }
+
+/* registro del DM (modo libre) */
+.jr-list { max-height: 196px; overflow-y: auto; font-size: 7px; line-height: 1.5; }
+.jr-row { border-bottom: 1px solid #1d2a2c; padding: 1px 0; }
+.jr-row b { color: #8fe3d8; }

@@ -57,7 +57,7 @@ async def main():
         b = await p.chromium.launch(args=['--use-gl=swiftshader', '--enable-unsafe-swiftshader'])
         ctx = await b.new_context(viewport={'width': 1300, 'height': 840}); errs = []
         z = await login(ctx, 'ZZ', False, errs); await reset_world(z)
-        await z.evaluate("() => { for (const k of ['flags','npcs','talk','outcome','echoes','ship','challenge','combat','sealed','unlocked','marks']) window.nox.net.setWorld(k,null) }"); await z.close()
+        await z.evaluate("() => { for (const k of ['flags','npcs','talk','outcome','echoes','ship','challenge','combats','combatEnd','sealed','unlocked','marks']) window.nox.net.setWorld(k,null) }"); await z.close()
         mark('inicio')
         dm = await login(ctx, 'MAURICIO', True, errs)
         P = []
@@ -88,7 +88,7 @@ async def main():
         if not await dm.evaluate("() => !!window.nox.combat()"):
             note('salir de la celda no inició el combate solo: el DM tuvo que hacerlo'); await dm.evaluate("() => window.nox.startCombat('> The guards open fire!')")
         await dm.wait_for_timeout(800)
-        await dm.evaluate("() => window.nox.net.setWorld('combat/ai', true)")   # el DM pulsa AUTO
+        await dm.evaluate("() => window.nox.net.setWorld('combats/'+window.nox.combat().map+'/ai', true)")   # el DM pulsa AUTO
         await P[0].screenshot(path=f'{SHOTS}/s02_combate_inicio.png')
         # el novato: alguien con buena labia lo convence
         await P[1].evaluate("() => { window.nox.save.sheet.skills.PERSUASION = (window.nox.save.sheet.skills.PERSUASION||0)+6; }")
@@ -111,7 +111,7 @@ async def main():
                 t = time.time(); await dm.wait_for_timeout(900); waits.append(time.time() - t)
                 if c[1].startswith('e:') and c[1] != 'e:drone1':
                     # IA del DM apagada: el DM hace NEXT TURN si no se mueve solo
-                    if not await dm.evaluate("() => window.nox.world.combat?.ai"): await dm.evaluate("() => { const g=window.nox; const c=g.combat(); if (c && g.curId(c)==='%s') g.dmTurn ? g.dmTurn() : g.endTurn(); }" % c[1])
+                    if not await dm.evaluate("() => window.nox.combat()?.ai"): await dm.evaluate("() => { const g=window.nox; const c=g.combat(); if (c && g.curId(c)==='%s') g.dmTurn ? g.dmTurn() : g.endTurn(); }" % c[1])
         dt = time.time() - t_combat
         await P[0].screenshot(path=f'{SHOTS}/s03_combate_fin.png')
         alive = await dm.evaluate("() => Object.values(window.nox.world.enemies).filter(e=>e.map==='blockc'&&!e.dead&&!e.surrendered).length")

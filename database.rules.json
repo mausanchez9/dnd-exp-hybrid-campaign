@@ -44,6 +44,13 @@
     "world": {
       ".read": "auth != null && root.child('members').child(auth.uid).exists()",
       ".write": "auth != null && root.child('members').child(auth.uid).exists()"
+    },
+    "journal": {
+      ".read": "auth != null && root.child('dmClaims').child(auth.uid).child('pwd').val() === root.child('secrets/dmPassword').val()",
+      "$id": {
+        ".write": "auth != null && root.child('members').child(auth.uid).exists() && !data.exists()",
+        ".validate": "newData.child('text').isString() && newData.child('text').val().length <= 200 && newData.child('uid').val() === auth.uid"
+      }
     }
   }
 }

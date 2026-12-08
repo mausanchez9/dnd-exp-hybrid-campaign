@@ -13,7 +13,7 @@ async def main():
         a=await login(ctx,'OKAFOR',False,errs); c=await login(ctx,'VEGA',False,errs)
         await dm.evaluate("() => window.nox.openAllCells()"); await a.wait_for_timeout(800)
         # sin enemigos para que ningún clic empiece un combate
-        await dm.evaluate("() => { const g=window.nox; for (const id of ['guard1','guard2','drone1','guard3']) g.net.setWorld('spawned/'+id, true); g.net.setWorld('enemies', {}); g.net.setWorld('combat', null); }"); await a.wait_for_timeout(400)
+        await dm.evaluate("() => { const g=window.nox; for (const id of ['guard1','guard2','drone1','guard3']) g.net.setWorld('spawned/'+id, true); g.net.setWorld('enemies', {}); g.net.setWorld('combats', null); }"); await a.wait_for_timeout(400)
         # inventarios conocidos
         await a.evaluate("() => { const g=window.nox; g.save.inv={pockets:[{uid:'pA',id:'pistol',x:0,y:0,rot:false,ammo:4},{uid:'aA',id:'ammo9',x:2,y:0,rot:false,qty:12}],pack:[],slots:{}}; g.persist(); }")
         await c.evaluate("() => { const g=window.nox; g.save.inv={pockets:[{uid:'mC',id:'medkit',x:0,y:0,rot:false,uses:2}],pack:[],slots:{}}; g.persist(); }")

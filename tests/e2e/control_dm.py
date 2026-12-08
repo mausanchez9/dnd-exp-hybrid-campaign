@@ -56,7 +56,7 @@ async def main():
         await dm.evaluate("() => window.nox.selectUnit('e:guard2', false)")
         await rclick_actor(dm, 'p:'+await a.evaluate("() => window.nox.net.uid"), 900)
         check(await dm.evaluate("() => !!window.nox.combat()"), 'clic derecho sobre un recluso empieza el combate')
-        await dm.evaluate("() => { if (window.nox.combat()) window.nox.net.setWorld('combat/ai', false) }"); await dm.wait_for_timeout(300)
+        await dm.evaluate("() => { if (window.nox.combat()) window.nox.net.setWorld('combats/'+window.nox.combat().map+'/ai', false) }"); await dm.wait_for_timeout(300)
         # recorrer turnos: en el turno de un enemigo el DM lo tiene seleccionado; con otra unidad, aviso
         acted=False; wrong=False
         for _ in range(12):

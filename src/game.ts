@@ -23,7 +23,7 @@ export class Game {
   me!: PlayerState; save!: Save; players: Record<string, PlayerState> = {}; world: World;
   hover?: Hex; preview: Hex[] = []; tracer = new Graphics(); loading = false; lastDice = 0; lastFx = 0; aiBusy = false;
   throwing: ItemInst | null = null; private wasFight = false; pending: (() => void) | null = null; private lastTurnKey = ''; private teamKey = ''; private seenDmg = new Set<string>();
-  fogDM = false; secret = false; logs: LogEntry[] = [];
+  fogDM = false; secret = false; logs: LogEntry[] = []; private journalMap = ''; private freeShown = false; private lastMode: string | null | undefined;
   /** DM: unidad enemiga seleccionada ('e:guard1'); clic derecho la mueve o ataca con ella */
   sel?: string; private selTurnKey = '';
   constructor(public net: Net, public dm: boolean, public name: string, sheet: Sheet) {
@@ -33,6 +33,12 @@ export class Game {
     if (sheet.imported) { this.save.sheet = sheet; this.save.body.maxhp = sheet.hp; this.save.body.hp = Math.min(this.save.body.hp, sheet.hp); }
   }
   get sheet() { return this.save.sheet; }
+  /** modo libre en Erebus (entre la sesión 0 y la 1): sin DM, cada uno entra cuando quiere */
+  free() { return this.world.mode === 'free'; }
+  /** mapas del modo libre (se suman la superficie de Erebus y sus edificios en la fase 3) */
+  static FREE_MAPS = ['mlr7'];
+  /** registro para el DM: qué hace cada jugador (el DM no se anota a sí mismo) */
+  journal(text: string) { if (!this.dm) this.net.journal({ name: this.sheet.name, map: this.board?.data.id || this.save.map, text }); }
   /** catálogo de objetos (pruebas y herramientas) */
   itemsCatalog() { return ITEMS; }
   /** objeto inicial del antecedente: una sola vez por antecedente importado */
@@ -58,22 +64,25 @@ export class Game {
     this.inv = createInvUI(document.getElementById('inv')!, L, {
       inv: () => this.save.inv, sheet: () => this.sheet, body: () => this.save.body, save: () => { this.persist(); this.updateHud(); },
       saveContainer: (id, items) => this.net.setWorld(`containers/${id}`, { items, opened: true }), log: (t) => this.localLog(t),
-      commitContainer: (id, removed, added, moved) => this.net.transact(`containers/${id}`, (cur) => {
-        const items: ItemInst[] = (cur?.items || []).slice();
+      commitContainer: (id, removed, added, moved) => { let took: string[] = []; return this.net.transact(`containers/${id}`, (cur) => {
+        const items: ItemInst[] = (cur?.items || []).slice(); took = items.filter((i) => removed.includes(i.uid)).map((i) => ITEMS[i.id]?.name || i.id);
         if (removed.some((u) => !items.some((i) => i.uid === u))) return undefined;   // ya no está: lo tomó otro
         const mv = moved.filter((m) => items.some((i) => i.uid === m.uid));   // movidos que siguen en la caja
         const keep = items.filter((i) => !removed.includes(i.uid) && !mv.some((a) => a.uid === i.uid));
         for (const a of [...mv, ...added]) { if (fits(keep, 8, 6, a, a.x, a.y)) keep.push(a); else if (!autoPlace(keep, 8, 6, a)) return undefined; }
         return { items: keep, opened: true };
-      }),
+      }).then((ok) => { if (ok && took.length) this.journal(`took ${took.join(', ')} from ${this.board?.data.containers.find((c) => c.id === id)?.label || id}`); return ok; }); },
       useItem: (it) => this.useItem(it), inCombat: () => !!this.combatHere(), spendAP: (n) => this.spendAP(n), canSpend: (n) => this.canSpend(n), enemyDef: () => 12,
     });
     this.me = { uid: this.net.uid, name: this.sheet.name, dm: this.dm, map: this.save.map, q: 0, r: 0, dir: 2, moving: false, t: Date.now(),
       ...this.save.body, def: this.sheet.def, ini: this.sheet.ini, ap: 5 + bon(this.sheet.attrs.AGI), weapon: '', atk: 0, aboard: !!this.save.aboard, look: this.save.look || 'inmate' };
     if (this.save.look && this.save.look !== 'inmate') await this.loadLook(this.save.look);
     this.net.onLog((l) => this.onLog(l));
-    this.net.onWorld((w) => this.onWorld(w));
+    // se espera el primer estado del mundo (Firebase tarda): hay que saber si estamos en la prisión o en el modo libre
+    await new Promise<void>((res) => { let done = false; const fin = () => { if (!done) { done = true; res(); } };
+      this.net.onWorld((w) => { this.onWorld(w); fin(); }); setTimeout(fin, 5000); });
     this.net.onPlayers((p) => this.onPlayers(p));
+    if (!this.dm && this.free() && !Game.FREE_MAPS.includes(this.save.map)) { this.save.map = 'mlr7'; this.save.q = undefined; this.save.r = undefined; this.save.aboard = false; this.persist(); }
     await this.enterMap(this.save.map, this.save.q !== undefined ? [this.save.q, this.save.r!] : undefined);
     this.net.log(`> ${this.sheet.name}${this.dm ? ' [DM]' : ''} connected.`);
     this.trading = new Trading(this); this.ship = new Ship(this);
@@ -123,7 +132,9 @@ export class Game {
     if (this.dm) { mine.view.alpha = 0.35; mine.label.textContent = 'DM'; }
     this.syncPlayers(); this.syncEnemies(); this.syncNpcs();
     this.refreshFog(); b.centerOn(h.x, h.y, false);
-    ambient(id, !!(this.world.combat?.active && this.world.combat.map === id), this.world.ship?.phase === 'chase' && id === 'mlr7');
+    ambient(id, !!this.combatIn(id), this.world.ship?.phase === 'chase' && id === 'mlr7');
+    if (this.journalMap !== id) { this.journalMap = id; this.journal(`entered ${data.name.replace(/\s*\/\/\s*/, ' · ')}`); }
+    if (this.free() && id === 'mlr7' && !this.dm && !this.freeShown) { this.freeShown = true; setTimeout(() => UI.banner('ORBIT · EREBUS', 'Free time. Explore, scavenge and learn the ship at your own pace.', 'cyan', 6000), 900); }
     if (!this.dm) { let seen = false; try { seen = !!localStorage.getItem('nox-tips'); localStorage.setItem('nox-tips', '1'); } catch { /* */ }
       if (!seen) setTimeout(() => UI.banner('HOW TO PLAY', 'Click the floor to walk · click doors, boxes and people to use them · I inventory · MAP to see where everyone is', 'cyan', 9000), 2500); }
     if (id === 'blockc' && !this.dm && !findItem(this.save.inv, (it) => !!ITEMS[it.id]?.weapon)) setTimeout(() => this.localLog('> You are unarmed. Something is hidden under your mattress: click your BUNK.'), 1500);
@@ -240,11 +251,15 @@ export class Game {
   }
   onWorld(w: World) {
     this.world = w; const b = this.board; if (!b || this.loading) return;
+    if (this.lastMode !== undefined && (w.mode || null) !== this.lastMode && w.mode === 'free' && !this.dm && !Game.FREE_MAPS.includes(b.data.id)) {
+      this.lastMode = w.mode; this.save.aboard = false; this.persist(); this.enterMap('mlr7'); return;
+    }
+    this.lastMode = w.mode || null;
     // sonidos: puertas que cambian y el combate que empieza en mi mapa
     const ds = w.doors[b.data.id] || {}; if (Object.keys(b.data.doors).some((id) => !!ds[id]?.open !== !!b.doorOpen[id])) sfx('door');
-    const fight = !!(w.combat?.active && w.combat.map === b.data.id);
+    const fight = !!this.combatIn(b.data.id);
     if (fight && !this.wasFight) { sfx('alarm'); UI.banner('COMBAT', 'Everyone acts at once. 75 seconds.', 'red'); }
-    if (!fight && this.wasFight) { const why = ((w as any).combatEnd?.msg || '> The fighting stops.').replace(/^> /, ''); UI.banner('COMBAT OVER', why, 'cyan'); sfx('beep'); }
+    if (!fight && this.wasFight) { const why = ((w as any).combatEnd?.[b.data.id]?.msg || '> The fighting stops.').replace(/^> /, ''); UI.banner('COMBAT OVER', why, 'cyan'); sfx('beep'); }
     this.wasFight = fight;
     ambient(b.data.id, fight, w.ship?.phase === 'chase' && (b.data.id === 'mlr7' || !!this.save.aboard));
     b.setDoors(w.doors[b.data.id]); this.syncEnemies(); this.syncNpcs(); this.refreshFog();
@@ -306,7 +321,7 @@ export class Game {
       a.label.style.left = `${Math.round(a.view.x - b.camX)}px`; a.label.style.top = `${Math.round(a.view.y - b.camY) - 64}px`;
     }
     b.sort(); this.updateTeamClock(); if (!this.dm && now - this.partyT > 500) { this.partyT = now; UI.party(this); }
-    const cb = this.world.combat; this.atmos.alarm = b.data.id === 'blockc' && (!!this.world.sealed?.blockc?.west || (!!cb && cb.map === 'blockc' && cb.round >= 4));
+    const cb = this.combatIn(b.data.id); this.atmos.alarm = b.data.id === 'blockc' && (!!this.world.sealed?.blockc?.west || (!!cb && cb.map === 'blockc' && cb.round >= 4));
     this.atmos.tick(now);
     const mine = b.actors.get(this.myId());
     if (mine && b.follow) b.centerOn(mine.view.x, mine.view.y);
@@ -549,11 +564,12 @@ export class Game {
         if (c.map !== 'blockc') { this.localLog('> You cannot leave during combat.'); return; }
         // escapar del bloque C: sales del combate
         const me = this.myId();
-        this.net.setWorld('combat/order', c.order.filter((x) => x !== me)); this.net.setWorld(`combat/pap/${me}`, null); this.net.setWorld(`combat/done/${me}`, null);
-        this.net.setWorld('combat/escaped', [...(c.escaped || []), this.sheet.name]);
+        this.net.setWorld(`combats/${c.map}/order`, c.order.filter((x) => x !== me)); this.net.setWorld(`combats/${c.map}/pap/${me}`, null); this.net.setWorld(`combats/${c.map}/done/${me}`, null);
+        this.net.setWorld(`combats/${c.map}/escaped`, [...(c.escaped || []), this.sheet.name]);
         this.net.log(`> ${this.sheet.name} breaks out of cell block C!`);
       }
       this.board!.actors.get(this.myId())!.stop();
+      if (this.free() && !this.dm && !Game.FREE_MAPS.includes(ex.to)) { this.localLog('> The airlock stays shut: the landing party is not ready yet. (Erebus surface: coming soon)'); return; }
       if (b.data.id === 'mlr7' && this.save.aboard) { const sh = this.world.ship; if (sh && sh.phase !== 'dock') { this.localLog('> The airlock is sealed in flight.'); return; } this.ship.disembark(); return; }
       this.enterMap(ex.to, undefined, ex.spawn); return;
     }
@@ -593,6 +609,16 @@ export class Game {
     }
     if (this.combat() && !this.dm && !this.spendAP(2)) return;
     this.setDoor(id, !open, `> ${this.sheet.name} ${open ? 'closes' : 'opens'} ${d.label || 'the door'}.`);
+  }
+  openMenu() { UI.menu(this); }
+  /** DM: pasa al modo libre. Archiva la sesión 0 (el último salto se queda), limpia la prisión y todos despiertan en la MLR-7 */
+  startFreeMode() {
+    if (!this.dm) return; const w = this.world;
+    this.net.setWorld('archive/s0', { t: Date.now(), outcome: w.outcome ?? null, flags: w.flags ?? null, npcs: w.npcs ?? null });
+    for (const k of ['doors', 'containers', 'enemies']) this.net.setWorld(k, {});
+    for (const k of ['combats', 'combatEnd', 'spawned', 'unlocked', 'dmg', 'fx', 'challenge', 'ship', 'trades', 'marks', 'sealed', 'flags', 'npcs', 'talk', 'dmcmd', 'whisper']) this.net.setWorld(k, null);
+    this.net.setWorld('mode', 'free'); this.net.log('> FREE MODE: the MLR-7 holds orbit over Erebus.');
+    setTimeout(() => this.enterMap('mlr7'), 300);
   }
   /** DM: saltar a cualquier tablero sin pasar por las puertas */
   dmGoto(map: string) {
@@ -666,7 +692,9 @@ export class Game {
   }
 
   // ================================================================ combate
-  combat(): CombatState | null { const c = this.world.combat; return c && c.active ? c : null; }
+  /** combate del mapa donde estoy (cada mapa tiene el suyo: el 7 dic dejó de haber uno solo para toda la prisión) */
+  combat(): CombatState | null { const id = this.board?.data.id ?? this.save.map; const c = this.world.combats?.[id]; return c && c.active ? c : null; }
+  combatIn(map: string) { const c = this.world.combats?.[map]; return c && c.active ? c : null; }
   /** quién tiene el turno: 'TEAM' en la fase de equipo, o el id del enemigo */
   curId(c: CombatState) { return c.phase === 'team' ? 'TEAM' : c.order[c.turn] || ''; }
   /** ¿puede actuar esta unidad ahora? */
@@ -676,7 +704,7 @@ export class Game {
     return c.order[c.turn] === id;
   }
   apOf(id: string) { const c = this.combat(); if (!c) return 0; return c.phase === 'team' ? (c.pap?.[id] ?? 0) : c.order[c.turn] === id ? c.ap : 0; }
-  setApOf(id: string, v: number) { const c = this.combat(); if (c?.phase === 'team' && id.startsWith('p:')) this.net.setWorld(`combat/pap/${id}`, Math.max(0, v)); else this.setAP(v); }
+  setApOf(id: string, v: number) { const c = this.combat(); if (c?.phase === 'team' && id.startsWith('p:')) this.net.setWorld(`combats/${c.map}/pap/${id}`, Math.max(0, v)); else this.setAP(v); }
   myTurn() { return this.canAct(this.myId()) && !this.save.body.dead; }
   moveCost() { const z = this.save.body.zones; const leg = (zz: Zone) => (z[zz] || 0) >= this.save.body.maxhp * 0.5; return (leg('lleg') || leg('rleg') || weight(this.save.inv) > carryMax(this.sheet, this.save.inv)) ? 2 : 1; }
   spendAP(n: number, silent = false) {
@@ -720,7 +748,7 @@ export class Game {
   combatHere() { const c = this.combat(); return c && c.map === this.board?.data.id ? c : null; }
   canSpend(n: number) { if (this.save.body.dead) return false; const c = this.combatHere(); return !c || (this.myTurn() && this.apOf(this.myId()) >= n); }
   /** AP del turno actual. setWorld ya actualiza el mundo local al instante: no se vuelve a restar aquí (antes se restaba dos veces) */
-  setAP(v: number) { this.net.setWorld('combat/ap', Math.max(0, v)); }
+  setAP(v: number) { const c = this.combat(); if (c) this.net.setWorld(`combats/${c.map}/ap`, Math.max(0, v)); }
   isDead(id: string) {
     if (id.startsWith('e:')) { const e = this.world.enemies?.[id.slice(2)]; return !!e?.dead || !!e?.surrendered; }
     if (id === this.myId()) return this.save.body.dead;
@@ -742,11 +770,11 @@ export class Game {
     // la iniciativa solo ordena a los enemigos entre sí; los reclusos actúan juntos
     const rolls = ids.map((id) => ({ id, v: rollDice('1d20').total + this.entity(id).ini })).sort((a, b) => b.v - a.v);
     const order = rolls.map((r) => r.id);
-    this.net.log(`> COMBAT! ${reason}`);
+    this.net.log(`> COMBAT! ${reason}`); if (this.free()) this.journal(`combat: ${reason.replace(/^> /, '')}`);
     let c: CombatState = { active: true, map: b.data.id, round: 1, order, turn: 0, ap: 0, defBonus: {} };
     c.ai = !Object.values(this.players).some((p) => p.dm && p.map === b.data.id);   // sin DM en el mapa, los enemigos se mueven solos
     c = enemiesFirst ? this.firstEnemyTurn({ ...c, phase: 'enemy', turn: -1 }) : this.teamPhase(c);
-    this.net.setWorld('combat', c);
+    this.net.setWorld(`combats/${c.map}`, c);
   }
   /** fase de equipo: cada recluso vivo recibe sus AP y 75 s */
   teamPhase(c: CombatState): CombatState {
@@ -792,22 +820,24 @@ export class Game {
     }
     return this.teamPhase(nc);
   }
-  endCombat(msg = '> Combat over.') { this.net.setWorld('combatEnd', { msg, t: Date.now() }); this.net.setWorld('combat', null); this.net.log(msg); }
+  endCombat(msg = '> Combat over.', map = this.combat()?.map) { if (!map) return; this.net.setWorld(`combatEnd/${map}`, { msg, t: Date.now() }); this.net.setWorld(`combats/${map}`, null); this.net.log(msg); }
   /** termina mi parte de la fase de equipo, o el turno del enemigo actual */
   endTurn() {
     const c = this.combat(); if (!c) return;
     if (c.phase === 'team') {
       const id = this.myId(); if (!this.canAct(id)) return;
       const nc: CombatState = { ...c, done: { ...c.done, [id]: true }, defBonus: { ...c.defBonus, [id]: Math.floor(this.apOf(id) / 2) } };
-      if (this.teamFinished(nc)) return this.net.setWorld('combat', this.enemyPhase(nc));
-      this.net.setWorld(`combat/done/${id}`, true); this.net.setWorld(`combat/defBonus/${id}`, nc.defBonus[id]);
+      if (this.teamFinished(nc)) return this.putCombat(this.enemyPhase(nc));
+      this.net.setWorld(`combats/${c.map}/done/${id}`, true); this.net.setWorld(`combats/${c.map}/defBonus/${id}`, nc.defBonus[id]);
       const left = Object.keys(c.pap || {}).filter((x) => !nc.done![x] && !this.isDead(x)).length;
       this.localLog(`> You are done. Waiting for ${left} inmate${left === 1 ? '' : 's'}.`); return;
     }
-    this.net.setWorld('combat', this.firstEnemyTurn(c));
+    this.putCombat(this.firstEnemyTurn(c));
   }
   /** DM o reloj: cierra la fase de equipo */
-  forceTeamEnd() { const c = this.combat(); if (c?.phase === 'team') this.net.setWorld('combat', this.enemyPhase(c)); }
+  forceTeamEnd() { const c = this.combat(); if (c?.phase === 'team') this.putCombat(this.enemyPhase(c)); }
+  /** guarda el combate entero en su mapa */
+  putCombat(c: CombatState) { this.net.setWorld(`combats/${c.map}`, c); }
   /** el sargento entra por la puerta oeste; devuelve el combate con Brann al final del orden (quien llama lo escribe) */
   spawnBrann(c: CombatState): CombatState {
     const b = this.board!; const cur = this.world.enemies?.brann;
@@ -838,8 +868,8 @@ export class Game {
     if (this.controllerOfEnemies()) {
       const late = Object.values(this.players).filter((p) => p.map === c.map && !p.dm && !p.dead && !p.aboard && !c.order.includes('p:' + p.uid)).map((p) => 'p:' + p.uid);
       if (late.length) {
-        this.net.setWorld('combat/order', [...c.order, ...late]);
-        if (c.phase === 'team') for (const id of late) this.net.setWorld(`combat/pap/${id}`, this.entity(id).ap);
+        this.net.setWorld(`combats/${c.map}/order`, [...c.order, ...late]);
+        if (c.phase === 'team') for (const id of late) this.net.setWorld(`combats/${c.map}/pap/${id}`, this.entity(id).ap);
         this.net.log(`> ${late.map((id) => this.entity(id).name).join(', ')} join${late.length > 1 ? '' : 's'} the fight.`);
       }
       // reloj de la fase de equipo, y reclusos desconectados
@@ -903,8 +933,8 @@ export class Game {
       const victims = [...new Map(players().filter((t) => hit.has(key(t.h.q, t.h.r))).map((t) => [t.id, t])).values()];
       this.net.setWorld(`marks/${eid}`, null);
       if (!victims.length) this.net.log(`> ${d.name} sweeps the marked zone: nobody there.`);
-      for (const v of victims.slice(0, 2)) { this.net.setWorld('combat/ap', d.weapon.ap); await sleep(50); this.resolveAttack(id, v.id, null); await sleep(800); }
-      this.net.setWorld('combat/ap', d.ap - d.weapon.ap);
+      for (const v of victims.slice(0, 2)) { this.net.setWorld(`combats/${c.map}/ap`, d.weapon.ap); await sleep(50); this.resolveAttack(id, v.id, null); await sleep(800); }
+      this.net.setWorld(`combats/${c.map}/ap`, d.ap - d.weapon.ap);
     }
     // acercarse al objetivo más cercano y marcar
     c = this.combat(); if (!c) return; let e = this.world.enemies[eid]; let me = b.map.get(e.q, e.r)!;
@@ -929,7 +959,7 @@ export class Game {
     const c = this.combat(); const e = this.world.enemies[targetId.slice(2)]; if (!c || !e || this.isDead(targetId)) return;
     if (c.talked?.[targetId] === c.round) return this.localLog('> Someone already tried to talk to them this round.');
     if (!this.spendAP(3)) return;
-    this.net.setWorld(`combat/talked/${targetId}`, c.round);
+    this.net.setWorld(`combats/${c.map}/talked/${targetId}`, c.round);
     const droneDown = Object.values(this.world.enemies).some((x) => x.kind === 'drone' && x.map === e.map && x.dead);
     const dc = droneDown || e.hp <= e.maxhp / 2 ? 10 : 12; const name = ENEMIES[e.kind].name;
     const ok = this.skillRoll('PERSUASION', dc, `talks to ${name}`);
@@ -1057,7 +1087,7 @@ export class Game {
     if (body.hp <= 0) this.die();
     this.persist(); this.updateHud(); this.inv.refresh();
   }
-  die() { const body = this.save.body; body.hp = 0; body.dead = true; this.board?.actors.get(this.myId())?.setDead(true); this.net.log(`> ${this.sheet.name} IS DEAD.`); }
+  die() { const body = this.save.body; body.hp = 0; body.dead = true; this.board?.actors.get(this.myId())?.setDead(true); this.net.log(`> ${this.sheet.name} IS DEAD.`); this.journal('died'); }
   throwGrenade(h: Hex) {
     const it = this.throwing; if (!it) return; const gd = ITEMS[it.id].grenade!;
     const b = this.board!, from = this.hexOf(this.myId())!;
@@ -1171,7 +1201,7 @@ export class Game {
       d.title = label; d.onclick = fn; hs.appendChild(d);
     };
     btn(220, 15, 262, 47, 'INVENTORY (I)', () => this.toggleInv());
-    btn(220, 55, 262, 87, 'MENU', () => UI.menu(this));
+    btn(220, 55, 262, 87, 'MENU', () => this.openMenu());
     btn(486, 15, 519, 47, 'SKILLS', () => UI.skills(this));
     btn(523, 15, 556, 47, 'MAP', () => UI.mapPanel(this));
     btn(486, 53, 519, 85, 'CHARACTER', () => UI.charPanel(this));

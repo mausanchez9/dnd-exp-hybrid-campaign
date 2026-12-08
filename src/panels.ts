@@ -147,6 +147,7 @@ Click another inmate: barter.</p>
       <div class="row"><button class="key cb">${c ? 'END COMBAT' : 'START COMBAT'}</button><button class="key ai">${c && c.ai ? 'ENEMY AI: ON' : 'ENEMY AI: OFF'}</button>
       <button class="key sec">${g.secret ? 'SECRET ROLLS: ON' : 'SECRET ROLLS: OFF'}</button><button class="key fog">${g.fogDM ? 'FOG: PLAYER VIEW' : 'FOG: OFF'}</button></div>
       ${c ? `<p>ROUND ${c.round} · ${c.phase === 'team' ? `<b>TEAM PHASE</b> · ${Object.keys(c.done || {}).length}/${Object.keys(c.pap || {}).length} DONE` : `TURN: <b>${esc(g.entity(c.order[c.turn]).name)}</b> · ${c.ap} AP`} <button class="key nt">${c.phase === 'team' ? 'END TEAM PHASE' : 'NEXT TURN'}</button></p>` : ''}
+      ${(() => { const o = Object.values(g.world.combats || {}).filter((x) => x?.active && x.map !== g.board?.data.id); return o.length ? `<p>OTHER FIGHTS: ${o.map((x) => `<b>${esc(x.map.toUpperCase())}</b> R${x.round} <button class="key go" data-go="${x.map}">GO</button>`).join(' · ')}</p>` : ''; })()}
       <h4>ENEMIES HERE</h4>${ents || '<p class="dim">none</p>'}
       <h4>INMATES</h4>${pls || '<p class="dim">none online</p>'}
       <div class="row"><button class="key cells">OPEN ALL CELLS</button><button class="key br">SPAWN BRANN</button><button class="key rs">RESET WORLD</button></div>
@@ -158,18 +159,25 @@ Click another inmate: barter.</p>
         <b>RES ${g.world.echoes?.res || 0}</b><button class="key er">RES +1</button>${g.world.echoes?.boost ? '<small>+3 ARMED</small>' : ''}</div>
       <div class="row echo"><input class="ea" maxlength="200" placeholder="fake system error for them"><button class="key es">SEND ALERT</button></div>
       ${g.world.outcome ? `<p class="dim">LAST JUMP → ${esc(g.world.outcome.dest)} · ${g.world.outcome.state.toUpperCase()} · PURGED ${g.world.outcome.purge.join(', ').toUpperCase() || '—'} · HULL ${g.world.outcome.hull}/${g.world.outcome.max}${g.world.outcome.passengers?.length ? ` · ABOARD ${esc(g.world.outcome.passengers.join(', '))}` : ''}</p>` : ''}
+      <h4>FREE MODE <small class="dim">(Erebus, between sessions 0 and 1)</small></h4>
+      <div class="row"><button class="key fm">${g.free() ? 'FREE MODE: ON' : 'FREE MODE: OFF'}</button><button class="key jr">JOURNAL</button></div>
       <div class="row"><button class="key ch">${g.world.challenge?.active ? 'RESET HANGAR CHALLENGE' : 'START HANGAR CHALLENGE'}</button><button class="key bridge">MLR-7 BRIDGE</button></div>`;
     el.querySelector('.cb')!.addEventListener('click', () => (g.combat() ? g.endCombat('> The DM ends the combat.') : g.startCombat('The DM calls it.')));
-    el.querySelector('.ai')!.addEventListener('click', () => { const c = g.combat(); if (c) g.net.setWorld('combat/ai', !c.ai); });
+    el.querySelector('.ai')!.addEventListener('click', () => { const c = g.combat(); if (c) g.net.setWorld(`combats/${c.map}/ai`, !c.ai); });
     el.querySelector('.sec')!.addEventListener('click', () => { g.secret = !g.secret; refreshOpen(g); });
     el.querySelector('.fog')!.addEventListener('click', () => { g.fogDM = !g.fogDM; g.refreshFog(); refreshOpen(g); });
     el.querySelector('.nt')?.addEventListener('click', () => (g.combat()?.phase === 'team' ? g.forceTeamEnd() : g.endTurn()));
-    el.querySelector('.br')!.addEventListener('click', () => { if (g.board?.data.id !== 'blockc') return; if (!g.combat()) g.startCombat('Reinforcements!'); const c = g.combat(); if (c) g.net.setWorld('combat', g.spawnBrann(c)); });
+    el.querySelector('.br')!.addEventListener('click', () => { if (g.board?.data.id !== 'blockc') return; if (!g.combat()) g.startCombat('Reinforcements!'); const c = g.combat(); if (c) g.putCombat(g.spawnBrann(c)); });
     el.querySelector('.rs')!.addEventListener('click', () => confirm(g, 'RESET WORLD', 'Close all doors, refill containers and respawn every enemy?', () => {
       const w = emptyWorld(); for (const k of Object.keys(w) as (keyof typeof w)[]) g.net.setWorld(k, (w as any)[k]);
-      g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.setWorld('challenge', null); g.net.setWorld('ship', null); g.net.setWorld('trades', null); g.net.setWorld('marks', null); g.net.setWorld('sealed', null); g.net.setWorld('outcome', null); g.net.setWorld('flags', null); g.net.setWorld('npcs', null); g.net.setWorld('talk', null); g.net.log('> The DM resets the facility.');
+      g.net.setWorld('spawned', null); g.net.setWorld('unlocked', null); g.net.setWorld('dmg', null); g.net.setWorld('fx', null); g.net.setWorld('challenge', null); g.net.setWorld('ship', null); g.net.setWorld('trades', null); g.net.setWorld('marks', null); g.net.setWorld('sealed', null); g.net.setWorld('outcome', null); g.net.setWorld('flags', null); g.net.setWorld('npcs', null); g.net.setWorld('talk', null); g.net.setWorld('combatEnd', null); g.net.log('> The DM resets the facility.');
       setTimeout(() => g.enterMap(g.board!.data.id), 300);
     }));
+    el.querySelector('.jr')!.addEventListener('click', () => journalPanel(g));
+    el.querySelector('.fm')!.addEventListener('click', () => g.free()
+      ? confirm(g, 'FREE MODE OFF', 'Back to the prison of session 0? Inmates stay where they are; the prison resets when you press RESET WORLD.', () => { g.net.setWorld('mode', null); g.net.log('> The DM closes free mode.'); })
+      : confirm(g, 'FREE MODE ON', 'Start free mode on Erebus? Session 0 is archived (the last jump stays), the prison world is cleared and every inmate wakes up aboard the MLR-7. They can then play without you.', () => g.startFreeMode()));
+    el.querySelectorAll('[data-go]').forEach((x) => x.addEventListener('click', () => { closeAll(); g.dmGoto((x as HTMLElement).dataset.go!); }));
     bindSound(g, el); el.querySelector('.cells')!.addEventListener('click', () => g.openAllCells());
     el.querySelector('.ch')!.addEventListener('click', () => g.ship.challengeReset(!g.world.challenge?.active));
     el.querySelector('.ts')!.addEventListener('click', () => { const i = el.querySelector('.tt') as HTMLInputElement; const t = i.value.trim(); if (!t) return;
@@ -201,7 +209,7 @@ export function roster(g: Game) {
       const t = ev.target as HTMLElement;
       const u = t.closest('[data-u]') as HTMLElement | null; if (u) return g.selectUnit(u.dataset.u!, true);
       if (t.closest('.et')) return g.endTurn();
-      if (t.closest('.ai')) { const c = g.combat(); if (c) g.net.setWorld('combat/ai', !c.ai); return; }
+      if (t.closest('.ai')) { const c = g.combat(); if (c) g.net.setWorld(`combats/${c.map}/ai`, !c.ai); return; }
       if (t.closest('.plate')) toggleRoster();
     });
     el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
@@ -308,4 +316,20 @@ function bindSound(g: Game, el?: HTMLElement) {
   root.querySelector('.amb')?.addEventListener('change', (e) => { sound.set(sound.on, sound.vol, +(e.target as HTMLInputElement).value / 100); });
   root.querySelector('.vol')?.addEventListener('change', (e) => { sound.set(sound.on, +(e.target as HTMLInputElement).value / 100); sfx('beep'); });
   void g; return root;
+}
+
+// ------------------------------------------------------------------ DM: registro de lo que hizo cada jugador (modo libre)
+let journalSub = false; let journalData: import('./net').JournalEntry[] = []; let journalWho = '';
+export function journalPanel(g: Game) {
+  const draw = (el: HTMLElement) => {
+    const names = [...new Set(journalData.map((j) => j.name))].sort();
+    const rows = journalData.filter((j) => !journalWho || j.name === journalWho).slice().sort((a, b) => b.t - a.t).slice(0, 150)
+      .map((j) => `<div class="jr-row"><small>${new Date(j.t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small> <b>${esc(j.name)}</b> <small class="dim">${esc(j.map.toUpperCase())}</small> ${esc(j.text)}</div>`).join('');
+    el.querySelector('.scr')!.innerHTML = `<div class="row echo"><select class="jw"><option value="">— everyone —</option>${names.map((n) => `<option${n === journalWho ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select><button class="key back">BACK</button></div>
+      <div class="jr-list">${rows || '<p class="dim">Nothing yet. Entries appear when inmates move, loot or fight.</p>'}</div>`;
+    el.querySelector('.jw')!.addEventListener('change', (ev) => { journalWho = (ev.target as HTMLSelectElement).value; draw(el); });
+    el.querySelector('.back')!.addEventListener('click', () => menu(g));
+  };
+  const el = panel('JOURNAL', 420, 240, '', draw);
+  if (!journalSub) { journalSub = true; g.net.onJournal((j) => { journalData = j; if (current?.el.querySelector('.jr-list')) draw(current.el); }); } else draw(el);
 }

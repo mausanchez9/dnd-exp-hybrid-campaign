@@ -41,7 +41,7 @@ async def main():
         check(pos_ok, 'las posiciones de los 5 coinciden en la pantalla del DM')
         occ=await dm.evaluate("() => { const g=window.nox; const k=Object.values(g.players).filter(p=>!p.dm).map(p=>p.q+','+p.r); return k.length-new Set(k).size }")
         check(occ==0, 'nadie quedó encima de otro')
-        await dm.evaluate("() => { window.nox.startCombat('Loyalists!'); window.nox.net.setWorld('combat/ai', true); }"); await dm.wait_for_timeout(500)
+        await dm.evaluate("() => { window.nox.startCombat('Loyalists!'); window.nox.net.setWorld('combats/'+window.nox.combat().map+'/ai', true); }"); await dm.wait_for_timeout(500)
         order=await dm.evaluate("() => window.nox.combat().order")
         check(len([o for o in order if o.startswith('p:')])==5, f'los 5 reclusos están en el orden ({len(order)} en total)')
         rounds=0; brann=False
