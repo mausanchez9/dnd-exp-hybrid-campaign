@@ -218,6 +218,8 @@ export const LOOT: Record<string, [string, Partial<ItemInst>?][]> = {
   deepcache: [['arc', { ammo: 4 }], ['cell', { qty: 12 }], ['biogel'], ['blueprint', { bp: 'liner' }]],
   depotcrates: [['grenade'], ['grenade'], ['emp'], ['chems', { qty: 3 }]], depotshelf: [['toolkit'], ['circuit', { qty: 3 }], ['filament', { qty: 3 }]],
   md_boss: [['circuit', { qty: 4 }], ['scrap', { qty: 5 }], ['capacitor']],
+  // la colina
+  hillcache: [['o2'], ['scrap', { qty: 2 }], ['circuit', { qty: 1 }], ['thermwrap']], obslocker: [['circuit', { qty: 2 }], ['photo'], ['ration'], ['cloth', { qty: 2 }]],
 };
 
 export interface EnemyDef { name: string; short: string; wpn: string; hp: number; def: number; atk: number; weapon: WeaponDef; ap: number; ini: number; sprite: string; loot: string; flying?: boolean;

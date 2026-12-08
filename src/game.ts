@@ -38,7 +38,7 @@ export class Game {
   /** modo libre en Erebus (entre la sesión 0 y la 1): sin DM, cada uno entra cuando quiere */
   free() { return this.world.mode === 'free'; }
   /** mapas del modo libre (se suman la superficie de Erebus y sus edificios en la fase 3) */
-  static FREE_MAPS = ['mlr7', 'mlr7d', 'erebus_town', 'er_dorm', 'er_cantina', 'er_foreman', 'er_clinic', 'erebus_mine', 'er_mine_in', 'er_depot'];
+  static FREE_MAPS = ['mlr7', 'mlr7d', 'erebus_town', 'er_dorm', 'er_cantina', 'er_foreman', 'er_clinic', 'erebus_mine', 'er_mine_in', 'er_depot', 'erebus_hill', 'er_observatory'];
   /** registro para el DM: qué hace cada jugador (el DM no se anota a sí mismo) */
   journal(text: string) { if (!this.dm) this.net.journal({ name: this.sheet.name, map: this.board?.data.id || this.save.map, text }); }
   /** catálogo de objetos (pruebas y herramientas) */

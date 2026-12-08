@@ -162,6 +162,7 @@ Click another inmate: barter.</p>
       ${g.world.outcome ? `<p class="dim">LAST JUMP → ${esc(g.world.outcome.dest)} · ${g.world.outcome.state.toUpperCase()} · PURGED ${g.world.outcome.purge.join(', ').toUpperCase() || '—'} · HULL ${g.world.outcome.hull}/${g.world.outcome.max}${g.world.outcome.passengers?.length ? ` · ABOARD ${esc(g.world.outcome.passengers.join(', '))}` : ''}</p>` : ''}
       <h4>FREE MODE <small class="dim">(Erebus, between sessions 0 and 1)</small></h4>
       <div class="row"><button class="key fm">${g.free() ? 'FREE MODE: ON' : 'FREE MODE: OFF'}</button><button class="key jr">JOURNAL</button></div>
+      ${g.free() ? `<div class="row echo"><span>MERCY LIFT</span><input class="mc" maxlength="10" placeholder="code" value="${esc(String(g.world.free?.mercy?.code || ''))}"><button class="key ms">SET</button><button class="key ma">${g.world.free?.mercy?.active ? 'KEYPAD: LIVE' : 'KEYPAD: DEAD'}</button><button class="key sm">SYSTEM MAP</button></div>${g.world.free?.mercyOpen ? '<p class="ok">THE LIFT WAS OPENED.</p>' : ''}` : ''}
       <div class="row"><button class="key ch">${g.world.challenge?.active ? 'RESET HANGAR CHALLENGE' : 'START HANGAR CHALLENGE'}</button><button class="key bridge">MLR-7 BRIDGE</button></div>`;
     el.querySelector('.cb')!.addEventListener('click', () => (g.combat() ? g.endCombat('> The DM ends the combat.') : g.startCombat('The DM calls it.')));
     el.querySelector('.ai')!.addEventListener('click', () => { const c = g.combat(); if (c) g.net.setWorld(`combats/${c.map}/ai`, !c.ai); });
@@ -175,6 +176,9 @@ Click another inmate: barter.</p>
       setTimeout(() => g.enterMap(g.board!.data.id), 300);
     }));
     el.querySelector('.jr')!.addEventListener('click', () => journalPanel(g));
+    el.querySelector('.ms')?.addEventListener('click', () => { const v = (el.querySelector('.mc') as HTMLInputElement).value.trim(); g.net.setWorld('free/mercy/code', v || null); g.localLog(v ? '> Lift code saved. Only the Echoes player should ever learn it.' : '> Lift code cleared.'); });
+    el.querySelector('.ma')?.addEventListener('click', () => { g.net.setWorld('free/mercy/active', !g.world.free?.mercy?.active); setTimeout(() => refreshOpen(g), 100); });
+    el.querySelector('.sm')?.addEventListener('click', () => g.erebus.systemMap());
     el.querySelector('.fm')!.addEventListener('click', () => g.free()
       ? confirm(g, 'FREE MODE OFF', 'Back to the prison of session 0? Inmates stay where they are; the prison resets when you press RESET WORLD.', () => { g.net.setWorld('mode', null); g.net.log('> The DM closes free mode.'); })
       : confirm(g, 'FREE MODE ON', 'Start free mode on Erebus? Session 0 is archived (the last jump stays), the prison world is cleared and every inmate wakes up aboard the MLR-7. They can then play without you.', () => g.startFreeMode()));
@@ -272,7 +276,7 @@ export function whisper(text: string) {
 let partySig = '';
 export function party(g: Game) {
   let el = document.getElementById('party'); if (!el) { el = document.createElement('div'); el.id = 'party'; document.getElementById('stage')!.appendChild(el); }
-  const names: Record<string, string> = { blockc: 'BLOCK C', corridor: 'CORRIDOR', infirmary: 'MED', mess: 'MESS', control: 'CONTROL', yard: 'YARD', guard: 'GUARD', hangar: 'HANGAR', mlr7: 'MLR-7', mlr7d: 'DECK', erebus_town: 'TOWN', er_dorm: 'DORM', er_cantina: 'CANTINA', er_foreman: 'FOREMAN', er_clinic: 'CLINIC', erebus_mine: 'MINE', er_mine_in: 'SHAFT', er_depot: 'DEPOT' };
+  const names: Record<string, string> = { blockc: 'BLOCK C', corridor: 'CORRIDOR', infirmary: 'MED', mess: 'MESS', control: 'CONTROL', yard: 'YARD', guard: 'GUARD', hangar: 'HANGAR', mlr7: 'MLR-7', mlr7d: 'DECK', erebus_town: 'TOWN', er_dorm: 'DORM', er_cantina: 'CANTINA', er_foreman: 'FOREMAN', er_clinic: 'CLINIC', erebus_mine: 'MINE', er_mine_in: 'SHAFT', er_depot: 'DEPOT', erebus_hill: 'HILL', er_observatory: 'OBSERVATORY' };
   const ps = Object.values(g.players).filter((p) => !p.dm && p.uid !== g.net.uid);
   const html = ps.map((p) => { const k = Math.max(0, Math.min(1, p.hp / (p.maxhp || 1)));
     return `<div class="pm${p.dead ? ' dead' : ''}"><span>${esc(p.name)}</span><i><u style="width:${Math.round(k * 100)}%" class="${k < 0.34 ? 'low' : ''}"></u></i>${p.map !== g.board?.data.id ? `<small>${names[p.map] || p.map}</small>` : ''}</div>`; }).join('');

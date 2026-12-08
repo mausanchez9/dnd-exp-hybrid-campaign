@@ -31,6 +31,12 @@ export const LORE: Record<string, LoreTerm> = {
     { title: 'SENSOR FAULT', approved: false, text: 'Depth clock on level 9 reports a different time than the surface clock.\nDifference grows by four seconds every shift.\nTicket closed by Concession Office: "do not investigate".' },
     { title: 'RIG 01 · DIRECTIVE', approved: false, text: 'DRILL RIG 01 reassigned to depot security.\nTreat all non-company bodies as debris.' },
   ] },
+  observatory: { title: "ASTRONOMER'S LOG · R. HALE", entries: [
+    { title: 'CY 211-300', approved: false, text: 'The company wants weather for the shuttles and nothing else.\nI point the big glass up anyway, on my own time. Nobody checks.' },
+    { title: 'CY 212-020', approved: false, text: 'Ran our star against the old catalog again. No match.\nEither the catalog is corrupted or we are not where the company says we are.\nI filed a ticket. They closed it.' },
+    { title: 'CY 212-095', approved: false, text: 'The thing in the sky is brighter.\nNot a star. Not a nebula. A ring, with nothing in the middle.\nThe children call it the eye. I wish they wouldn\'t.' },
+    { title: 'CY 212-121', approved: false, text: 'Optics drifting out of alignment. Parts requisitioned, never arrived.\nIf someone fixes her after I\'m gone: the charts are in the table. Take them.\nAnd don\'t stare at the ring for too long.' },
+  ] },
   clinic: { title: 'NURSERY LOG', entries: [
     { title: 'ATTENDANCE', approved: false, text: 'Fourteen children present. Ama has a cough.\nLittle Teo drew the ring again. It\'s all he draws now.' },
     { title: 'HEALTH NOTE', approved: false, text: 'Three of them woke up crying last night. Same dream:\n"somebody counting in the dark."\nProbably the drones at the door. I\'ve asked them to count quieter.' },

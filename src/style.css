@@ -384,3 +384,10 @@ body { display: flex; align-items: center; justify-content: center; }
 .term .te { font: 7px 'Silkscreen'; color: #4fbf8a; padding: 2px 3px; cursor: pointer; }
 .term .te.on, .term .te:hover { background: #10302a; color: #9ff7c0; }
 .term .tb { font: 13px 'VT323', monospace; color: #7ff0a8; white-space: pre-wrap; line-height: 1.15; text-shadow: 0 0 3px rgba(80,255,160,.4); }
+
+/* keypad del ascensor */
+.kp-screen { font: 18px 'VT323'; color: #ff7a0d; background: #070302; border: 1px solid #5a2a10; text-align: center; padding: 3px; margin-bottom: 4px; letter-spacing: 3px; }
+.kp { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+.kp .key { padding: 4px 0; }
+
+#panels .row.pls { flex-direction: row; flex-wrap: wrap; gap: 2px; } #panels .row.pls .key { padding: 1px 4px; font-size: 6px; width: auto !important; min-width: 0; flex: none; height: auto; } #panels .row.pls .key.on { color: #ffb21e; }

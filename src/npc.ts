@@ -240,9 +240,10 @@ export function showNarration(g: Game, t: { npc: string; text: string; t: number
 export interface TerminalDef { id: string; label: string; rect: number[] }
 export function useTerminal(g: Game, id: string) {
   if (id === 'lockdown') return securityConsole(g);
+  if (id === 'st_nav' && g.free()) return g.erebus.systemMap();
   if (id.startsWith('st_')) return g.ship.stationTerminal(id.slice(3) as any);
   if (id.startsWith('ws_')) return g.home.station(id.slice(3));
-  if (id === 'tec' || id === 'vend' || id === 'antenna' || id.startsWith('lore_')) return g.erebus.terminal(id);
+  if (['tec', 'vend', 'antenna', 'keypad', 'telescope', 'charts', 'lever_a', 'lever_b'].includes(id) || id.startsWith('lore_')) return g.erebus.terminal(id);
   if (id === 'fusebox') {
     if (g.flag('fuse_done')) return g.localLog('> The fuse box is already rewired.');
     const ok = g.skillRoll('ENGINEERING', 12, 'rewires the fuse box');

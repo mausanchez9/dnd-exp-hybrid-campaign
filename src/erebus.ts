@@ -14,10 +14,19 @@ const VEND: Record<string, { price: number; stock: number; extra?: Record<string
   medkit: { price: 12, stock: 2 }, nails: { price: 4, stock: 4 }, o2: { price: 8, stock: 2 }, thermwrap: { price: 5, stock: 3 },
   'blueprint:hackkit': { price: 25, stock: 1 }, 'blueprint:stim': { price: 25, stock: 1 },
 };
+/** planetas del sistema Endurance, de afuera hacia adentro (a = ángulo en el dibujo) */
+const PLANETS = [
+  { id: 'erebus', name: 'EREBUS', short: 'EREBUS', c: '#cfe3ea', r: 3, a: 2.2, info: 'Ice dwarf, eternal night. TEC concession: Shackleton Row. Orbital: Mercy Station.' },
+  { id: 'tsiolkovsky', name: 'TEC-TSIOLKOVSKY c', short: 'TSIOLK.', c: '#c98a4a', r: 6, a: 4.1, info: 'Gas giant, violent storms. TEC refinery in orbit. Two moons: James Caird (faint signal) and Dudley Docker (ice, structures).' },
+  { id: 'celeste', name: 'MARY CELESTE', short: 'CELESTE', c: '#8a8a8a', r: 2, a: 0.6, belt: true, info: 'Asteroid belt. Hundreds of hulls drifting in it. Drone traffic.' },
+  { id: 'thalassa', name: 'THALASSA', short: 'THALASSA', c: '#3a6aa8', r: 4, a: 5.4, info: 'Methane ocean world. Large floating structures. Unknown biosignatures.' },
+  { id: 'resolution', name: 'RESOLUTION', short: 'RESOL.', c: '#6aa86a', r: 4, a: 1.2, info: 'Half-terraformed. Domed cities, breathable valleys. Faint radio chatter.' },
+  { id: 'vulcan', name: 'VULCAN', short: 'VULCAN', c: '#d8452a', r: 3, a: 3.3, info: 'Lava world hugging the star. Massive industrial heat signatures. Do not approach.' },
+];
 const SCRIP: Record<string, number> = { tec_store: 20, tec_audit: 30, tec_pest: 40, tec_depot: 100 };
 
 export class Erebus {
-  private coldT = 0; private warned = 0; antennaSeen = false;
+  private coldT = 0; private catSearched = false; private warned = 0; antennaSeen = false;
   constructor(private g: Game) { setInterval(() => this.tick(), 1000); setInterval(() => this.patrol(), 2500); }
   get f() { return this.g.world.free || {}; }
   climate(): Cold { const b = this.g.board; if (!b) return 'ship'; if (b.data.id.startsWith('mlr7')) return 'ship'; return ((b.data as any).cold as Cold) || 'ship'; }
@@ -121,6 +130,94 @@ export class Erebus {
     g.net.log('> Both levers lock in. Somewhere below, a gate grinds open: THE DEEP GALLERY.'); sfx('launch'); this.tecTask('tec_double');
     if (!this.f.tec) g.localLog('> (Register at the TEC terminal to get paid for work orders.)');
   }
+  // ---------------------------------------------------------------- observatorio
+  telescope() {
+    const g = this.g;
+    if (!this.f.tasks?.scope) {
+      return UI.panel('TELESCOPE', 320, 150, '', (el) => {
+        const ok = g.home.count('circuit') >= 2 && g.home.count('scrap') >= 2;
+        el.querySelector('.scr')!.innerHTML = `<p class="pre">OPTICS MISALIGNED · TRACKING MOTOR DEAD
+Parts needed: 2 ELECTRONICS, 2 SCRAP
+Then an ENGINEERING 13 check.</p><div class="row"><button class="key fx"${ok ? '' : ' disabled'}>REPAIR</button></div>`;
+        el.querySelector('.fx')?.addEventListener('click', () => {
+          if (g.home.count('circuit') < 2 || g.home.count('scrap') < 2) return;
+          g.home.take('circuit', 2); g.home.take('scrap', 2); g.persist(); g.inv.refresh();
+          if (g.skillRoll('ENGINEERING', 13, 'realigns the telescope', false, g.home.helpers() ? 2 : 0)) { g.net.log('> The big glass hums and swings to the sky. The telescope works.'); g.home.complete('scope'); UI.closeAll(); setTimeout(() => this.systemView(), 600); }
+          else { g.localLog('> The motor grinds and stops. The parts are wasted.'); UI.refreshOpen(g); }
+        });
+      });
+    }
+    this.systemView();
+  }
+  charts() {
+    const g = this.g;
+    if (!this.f.tasks?.scope) return g.localLog('> The chart table is dark. The telescope feeds it: repair the telescope first.');
+    if (!this.f.charts) { g.net.setWorld('free/charts', true); g.net.log('> STAR CHARTS downloaded to the MLR-7 navigation computer.'); g.journal('downloaded the star charts'); }
+    if (!findItem(g.save.inv, (i) => i.id === 'starmap')) { g.home.give(mkItem('starmap')); g.persist(); g.inv.refresh(); g.localLog('> You take a STAR CHART slate (+2 to Science when plotting).'); }
+    this.systemMap();
+  }
+  /** vista del sistema desde el observatorio: la estrella, Erebus y los planetas; el catálogo no reconoce la estrella */
+  systemView() {
+    const g = this.g; sfx('beep');
+    UI.panel('TELESCOPE // LOCAL SYSTEM', 430, 250, '', (el) => {
+      el.querySelector('.scr')!.innerHTML = `${this.orbits()}<div class="row"><button class="key cat">SEARCH CATALOG</button>${this.catSearched ? '<b style="color:#ff6a4a">NO MATCH — CATALOG CORRUPTED</b>' : ''}</div>`;
+      el.querySelector('.cat')!.addEventListener('click', () => { sfx('locked'); this.catSearched = true; g.journal('searched the star catalog: no match'); UI.refreshOpen(g); });
+    });
+  }
+  orbits(sel?: string) {
+    const P = PLANETS; const cx = 200, cy = 92;
+    const rings = P.map((p, i) => { const r = 18 + (P.length - 1 - i) * 13; const a = p.a;
+      const x = cx + Math.cos(a) * r * 1.9, y = cy + Math.sin(a) * r * 0.8; const lock = p.id !== 'erebus' && !this.f.planets?.[p.id];
+      return `<ellipse cx="${cx}" cy="${cy}" rx="${r * 1.9}" ry="${r * 0.8}" fill="none" stroke="#1f5a60" stroke-dasharray="${p.belt ? '1 3' : '0'}" stroke-width="${p.belt ? 3 : 0.6}"/>
+        <circle cx="${x}" cy="${y}" r="${p.r}" fill="${p.c}" stroke="${sel === p.id ? '#fff' : '#000'}" stroke-width="0.6"/>
+        <text x="${x}" y="${y - p.r - 3}" fill="${p.id === 'erebus' ? '#ffb21e' : '#8fd3dc'}" font-size="6.5" text-anchor="middle" font-family="Silkscreen">${p.name}${lock ? ' 🔒' : ''}</text>`; }).join('');
+    return `<svg viewBox="0 0 400 185" style="width:100%;background:#020608;border:1px solid #1f6b76">${rings}
+      <circle cx="${cx}" cy="${cy}" r="9" fill="#ff9a3a"/><circle cx="${cx}" cy="${cy}" r="14" fill="#ff9a3a" opacity=".18"/>
+      <text x="${cx}" y="${cy + 24}" fill="#ffb21e" font-size="7" text-anchor="middle" font-family="Silkscreen">ENDURANCE</text>
+      <text x="6" y="178" fill="#5f8f96" font-size="6" font-family="Silkscreen">EREBUS: 41.7 AU FROM ENDURANCE · ORBIT 268 YR · SURFACE -212 C</text></svg>`;
+  }
+  /** mapa del sistema en el puente (NAV): Erebus disponible, los demás con candado hasta que el DM los abra */
+  systemMap() {
+    const g = this.g; let sel = 'erebus'; sfx('beep');
+    UI.panel('NAV // SYSTEM MAP', 440, 270, '', (el) => {
+      const p = PLANETS.find((x) => x.id === sel)!; const open = p.id === 'erebus' || !!this.f.planets?.[p.id];
+      const info = this.f.charts ? p.info : 'No survey data. (Star charts: TEC observatory, on the hill.)';
+      el.querySelector('.scr')!.innerHTML = `${this.orbits(sel)}
+        <div class="pls" style="display:flex;flex-flow:row wrap;gap:3px;margin-top:4px">${PLANETS.map((x) => `<button class="key pl${x.id === sel ? ' on' : ''}" style="width:auto;display:inline-block;padding:1px 5px" data-p="${x.id}">${x.short}</button>`).join('')}</div>
+        <p><b>${p.name}</b> · ${p.id === 'erebus' ? '<b class="ok">LANDED</b>' : open ? '<b class="ok">COURSE AVAILABLE</b>' : '<b style="color:#ff6a4a">LOCKED · NO SAFE COURSE</b>'}<br><small>${UI.esc(info)}</small></p>
+        ${g.dm && p.id !== 'erebus' ? `<div class="row"><button class="key ul">${open ? 'DM: LOCK' : 'DM: UNLOCK'}</button></div>` : ''}`;
+      el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { sel = (b as HTMLElement).dataset.p!; sfx('click'); UI.refreshOpen(g); }));
+      el.querySelector('.ul')?.addEventListener('click', () => { g.net.setWorld(`free/planets/${p.id}`, open ? null : true); g.net.log(open ? `> NAV: course to ${p.name} lost.` : `> NAV: new course plotted. ${p.name} is reachable.`); setTimeout(() => UI.refreshOpen(g), 100); });
+    });
+  }
+
+  // ---------------------------------------------------------------- keypad del ascensor a Mercy Station
+  keypad() {
+    const g = this.g; let code = '';
+    UI.panel('LIFT KEYPAD', 230, 210, '', (el) => {
+      const lock = (this.f.keypadLock || 0) - Date.now();
+      el.querySelector('.scr')!.innerHTML = `<div class="kp-screen">${lock > 0 ? `LOCKED ${Math.ceil(lock / 60000)} MIN` : code.replace(/./g, '•') || 'ENTER CODE'}</div>
+        <div class="kp">${['1', '2', '3', '4', '5', '6', '7', '8', '9', 'CLR', '0', 'OK'].map((k) => `<button class="key kb" data-k="${k}">${k}</button>`).join('')}</div>`;
+      el.querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => {
+        const k = (b as HTMLElement).dataset.k!; if ((this.f.keypadLock || 0) > Date.now()) return sfx('locked');
+        if (k === 'CLR') code = ''; else if (k === 'OK') { this.tryCode(code); code = ''; } else if (code.length < 10) { code += k; sfx('click'); }
+        UI.refreshOpen(g);
+      }));
+    });
+  }
+  tryCode(code: string) {
+    const g = this.g; const m = this.f.mercy || {};
+    g.journal(`tried a code on the lift keypad`);
+    if (!m.active) { sfx('locked'); return g.localLog('> The keypad blinks once. NO RESPONSE. The lift is powered down from above.'); }
+    if (code && code === String(m.code || '')) {
+      sfx('launch'); g.net.setWorld('free/mercyOpen', true); g.net.log(`> ${g.sheet.name} enters the code. LIFT ACCESS GRANTED. Far above, something answers.`); g.journal('OPENED THE LIFT TO MERCY STATION');
+      return UI.banner('ACCESS GRANTED', 'The lift cage begins to descend from orbit.', 'cyan', 5000);
+    }
+    const n = (this.f.keypadFails || 0) + 1; sfx('locked');
+    if (n >= 3) { g.net.setWorld('free/keypadFails', 0); g.net.setWorld('free/keypadLock', Date.now() + 10 * 60000); return g.localLog('> WRONG CODE. Keypad locked for 10 minutes.'); }
+    g.net.setWorld('free/keypadFails', n); g.localLog(`> WRONG CODE (${n}/3).`);
+  }
+
   tecTask(id: string) { if (this.f.tec) this.g.home.complete(id); }
   payScrip(id: string) {
     if (id === 'tec_depot' && this.g.world.outcome && !this.f.hullArmor) { this.g.net.setWorld('free/hullArmor', true); this.g.net.setWorld('outcome/max', this.g.world.outcome.max + 5); this.g.localLog('> Salvaged rig plating: the MLR-7 hull max +5 for session 1.'); }
@@ -132,6 +229,9 @@ export class Erebus {
     if (id === 'tec') return this.tecPanel();
     if (id === 'vend') return this.vendPanel();
     if (id === 'lever_a' || id === 'lever_b') return this.lever(id.slice(6));
+    if (id === 'telescope') return this.telescope();
+    if (id === 'charts') return this.charts();
+    if (id === 'keypad') return this.keypad();
     if (id === 'antenna') { this.antennaSeen = true; sfx('beep'); return g.localLog('> The antenna is iced over but intact. Head back to the ship.'); }
     if (id.startsWith('lore_')) return this.lorePanel(id.slice(5));
   }
