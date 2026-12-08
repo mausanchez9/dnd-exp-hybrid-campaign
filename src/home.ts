@@ -32,7 +32,7 @@ const ST_NAME: Record<string, string> = { print: '3D PRINTER', med: 'MEDBAY', ar
 
 export interface Task { id: string; src: 'ship' | 'tec'; title: string; text: string; reward: string; bp?: string; needs?: 'surface' | 'tec' }
 export const TASKS: Task[] = [
-  { id: 'power', src: 'ship', title: 'RESTORE POWER', text: 'Find a power cell (cargo hold, bridge deck) and install it at this board.', reward: 'Workstations online' },
+  { id: 'power', src: 'ship', title: 'RESTORE POWER', text: 'Find a power cell in the landing zone outside (bridge deck → airlock) and install it at this board.', reward: 'Workstations online' },
   { id: 'print', src: 'ship', title: 'FIRST PRINT', text: 'Make ammunition at the 3D printer.', reward: 'Blueprint: WEAPON SIGHT', bp: 'sight' },
   { id: 'sim', src: 'ship', title: 'CALIBRATE THE SIMULATOR', text: 'Win a fight in the simulator.', reward: 'Blueprint: EMP GRENADE', bp: 'emp' },
   { id: 'walk', src: 'ship', title: 'CHECK THE OUTER ANTENNA', text: 'Walk out to the antenna and back before your air runs out.', reward: 'Blueprint: THERMAL LINER', bp: 'liner', needs: 'surface' },
@@ -61,6 +61,8 @@ export class Home {
   private simEnding = false;
   constructor(private g: Game) { setInterval(() => this.tick(), 500); }
   get f() { return this.g.world.free || {}; }
+  task(id: string) { return TASKS.find((t) => t.id === id); }
+  recipe(id: string) { return RECIPES.find((r) => r.id === id); }
   known(id: string) { return !!RECIPES.find((r) => r.id === id)?.known || !!this.f.known?.[id]; }
   powered() { return !!this.f.power; }
   done(t: string) { return !!this.f.tasks?.[t]; }
@@ -218,9 +220,9 @@ export class Home {
 
   // ---------------------------------------------------------------- tablero de encargos
   available(t: Task) {
-    if (this.done(t.id)) return false; if (t.needs === 'surface' && !this.g.world.free?.surface) return false; if (t.needs === 'tec' && !this.f.tec) return false;
+    if (this.done(t.id)) return false; if (t.needs === 'tec' && !this.f.tec) return false;
     if (t.id === 'hull' && !(this.g.world.outcome && this.g.world.outcome.hull < this.g.world.outcome.max)) return false;
-    const first = TASKS.slice(0, 4).filter((x) => !(x.needs === 'surface' && !this.g.world.free?.surface));
+    const first = TASKS.slice(0, 4);
     const i = first.findIndex((x) => x.id === t.id); if (i >= 0) return first.slice(0, i).every((x) => this.done(x.id));
     return t.src === 'tec' || first.every((x) => this.done(x.id));
   }
@@ -229,7 +231,7 @@ export class Home {
     UI.panel('TASK BOARD', 430, 260, '', (el) => {
       const row = (t: Task) => {
         const d = this.f.tasks?.[t.id]; const av = this.available(t);
-        const st = d ? `<b class="ok">DONE · ${UI.esc(d.name)}</b>` : av ? '<b>OPEN</b>' : t.needs === 'surface' ? '<small class="dim">needs the surface</small>' : t.needs === 'tec' ? '<small class="dim">TEC terminal</small>' : '<small class="dim">locked</small>';
+        const st = d ? `<b class="ok">DONE · ${UI.esc(d.name)}</b>` : av ? '<b>OPEN</b>' : t.needs === 'tec' ? '<small class="dim">TEC terminal</small>' : '<small class="dim">locked</small>';
         const extra = t.id === 'power' && !d && av ? (this.count('powercell') ? ' <button class="key pw">INSTALL CELL</button>' : '') : '';
         return `<div class="rc${d ? ' dim' : ''}"><div><b>${t.title}</b> ${st}${extra}<br><small>${UI.esc(t.text)}</small><br><small class="dim">REWARD: ${UI.esc(t.reward)}</small></div></div>`;
       };
@@ -249,6 +251,7 @@ export class Home {
     const ok = await g.net.transact(`free/tasks/${id}`, (cur) => (cur ? undefined : { name: g.sheet.name, uid: g.net.uid, t: Date.now() }));
     if (!ok) return;
     if (t.bp) { const where = this.give(mkItem('blueprint', { bp: t.bp })); g.localLog(`> BLUEPRINT (${RECIPES.find((r) => r.id === t.bp)!.name}) ${where === 'you' ? 'added to your pockets' : 'sent to SHIP STORAGE'}. Use it to learn it.`); g.persist(); g.inv.refresh(); }
+    if (t.src === 'tec') g.erebus.payScrip(id);
     g.net.log(`> TASK COMPLETE: ${t.title} (${g.sheet.name}).`); g.journal(`completed task: ${t.title}`);
     UI.banner('TASK COMPLETE', `${t.title} · ${t.reward}`, 'cyan', 4000); sfx('beep');
   }

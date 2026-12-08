@@ -8,7 +8,7 @@ buildSync({ entryPoints: ['src/hex.ts'], format: 'esm', outfile: out, logLevel: 
 const { HexMap, segDist, WALL_MARGIN } = await import(out);
 let fail = 0; const ok = (c, m) => { if (!c) { fail++; console.log('  FAIL', m); } };
 const ALL = {};
-const IDS = ['blockc', 'guard', 'hangar', 'corridor', 'infirmary', 'mess', 'control', 'yard', 'mlr7'].filter((id) => fs.existsSync(`public/maps/${id}/map.json`));
+const IDS = ['blockc', 'guard', 'hangar', 'corridor', 'infirmary', 'mess', 'control', 'yard', 'mlr7', 'mlr7d', 'erebus_town', 'er_dorm', 'er_cantina', 'er_foreman', 'er_clinic'].filter((id) => fs.existsSync(`public/maps/${id}/map.json`));
 for (const id of IDS) {
   const d = JSON.parse(fs.readFileSync(`public/maps/${id}/map.json`, 'utf8'));
   const map = new HexMap(d.hexes, d.walls, d.block);

@@ -12,14 +12,15 @@ import { Ship } from './ship';
 import * as NPC from './npc';
 import { Atmos } from './atmos';
 import { Home } from './home';
+import { Erebus } from './erebus';
 import { sfx, ambient } from './sfx';
 
 const W = 640, SCENE_H = 310;
 type SpriteSet = Awaited<ReturnType<typeof loadSprite>>;
-interface Save { bgItems?: string; look?: string; sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }; map: string; q?: number; r?: number; aboard?: boolean; restAt?: number }
+interface Save { bgItems?: string; look?: string; sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean; cold?: number }; map: string; q?: number; r?: number; aboard?: boolean; restAt?: number }
 
 export class Game {
-  app!: Application; board?: Board; hud = new Hud(); inv!: InvUI; trading!: Trading; ship!: Ship; home!: Home;
+  app!: Application; board?: Board; hud = new Hud(); inv!: InvUI; trading!: Trading; ship!: Ship; home!: Home; erebus!: Erebus;
   sprites: Record<string, SpriteSet> = {};
   me!: PlayerState; save!: Save; players: Record<string, PlayerState> = {}; world: World;
   hover?: Hex; preview: Hex[] = []; tracer = new Graphics(); loading = false; lastDice = 0; lastFx = 0; aiBusy = false; lastRoll = 0;
@@ -37,7 +38,7 @@ export class Game {
   /** modo libre en Erebus (entre la sesión 0 y la 1): sin DM, cada uno entra cuando quiere */
   free() { return this.world.mode === 'free'; }
   /** mapas del modo libre (se suman la superficie de Erebus y sus edificios en la fase 3) */
-  static FREE_MAPS = ['mlr7', 'mlr7d'];
+  static FREE_MAPS = ['mlr7', 'mlr7d', 'erebus_town', 'er_dorm', 'er_cantina', 'er_foreman', 'er_clinic'];
   /** registro para el DM: qué hace cada jugador (el DM no se anota a sí mismo) */
   journal(text: string) { if (!this.dm) this.net.journal({ name: this.sheet.name, map: this.board?.data.id || this.save.map, text }); }
   /** catálogo de objetos (pruebas y herramientas) */
@@ -86,7 +87,7 @@ export class Game {
     if (!this.dm && this.free() && !Game.FREE_MAPS.includes(this.save.map)) { this.save.map = 'mlr7d'; this.save.q = undefined; this.save.r = undefined; this.save.aboard = false; this.persist(); }
     await this.enterMap(this.save.map, this.save.q !== undefined ? [this.save.q, this.save.r!] : undefined);
     this.net.log(`> ${this.sheet.name}${this.dm ? ' [DM]' : ''} connected.`);
-    this.trading = new Trading(this); this.ship = new Ship(this); this.home = new Home(this);
+    this.trading = new Trading(this); this.ship = new Ship(this); this.home = new Home(this); this.erebus = new Erebus(this);
     document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.key, #hotspots div, .task, .unit, .zonebtn, .skill, .it.act, .st .key')) sfx('click'); }, true);
     this.bindInput(); this.bindButtons(); if (this.dm) UI.roster(this);
     this.ship.restore(); this.grantBackground();
@@ -300,6 +301,7 @@ export class Game {
       if (!a.moving) a.dir = e.dir;
       a.setDead(!!e.dead, a.animT === 0);
       if (d.holo) { a.view.tint = 0x7fffee; a.view.alpha = e.dead ? 0 : 0.72; }
+      if (d.tint) a.view.tint = d.tint; if (d.scale) a.view.scale.set(d.scale);
     }
     for (const id of [...b.actors.keys()]) if (id.startsWith('e:') && !this.world.enemies?.[id.slice(2)]) this.removeActor(id);
     if (this.sel && !b.actors.has(this.sel)) this.sel = undefined;
@@ -408,7 +410,7 @@ export class Game {
     // salidas y puertas: casillas resaltadas para que se vea a dónde ir
     const slow = 0.5 + 0.5 * Math.sin(performance.now() / 400);
     for (const ex of b.data.exits) for (const h of b.map.hexes) if (Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && (b.isVisible(h) || this.dm))
-      g.poly(h.poly.flat()).fill({ color: b.doorOpen[ex.door] ? 0x3cd17a : 0xff7a2a, alpha: 0.12 + 0.12 * slow }).stroke({ color: b.doorOpen[ex.door] ? 0x6fe09a : 0xffa04a, alpha: 0.75, width: 1 });
+      g.poly(h.poly.flat()).fill({ color: (!ex.door || b.doorOpen[ex.door]) ? 0x3cd17a : 0xff7a2a, alpha: 0.12 + 0.12 * slow }).stroke({ color: (!ex.door || b.doorOpen[ex.door]) ? 0x6fe09a : 0xffa04a, alpha: 0.75, width: 1 });
     for (const h of b.map.hexes) if (h.door && !b.doorOpen[h.door] && (b.isVisible(h) || this.dm) && !b.data.exits.some((ex) => Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65))
       g.poly(h.poly.flat()).stroke({ color: 0xffa04a, alpha: 0.25 + 0.35 * slow, width: 1 });
     // zonas marcadas por el dron (parpadean)
@@ -521,14 +523,14 @@ export class Game {
     if (ti >= 0 && !this.dm) { const t = b.data.terminals![ti]; return this.interactWhenAdjacent(h, t.rect, () => NPC.useTerminal(this, t.id)); }
     // cadáver (botín)
     const corpse = [...b.actors.values()].find((a) => a.id.startsWith('e:') && a.hex === h && this.isDead(a.id));
-    if (corpse) return this.interactWhenAdjacent(h, [h.wx - 0.3, h.wy - 0.3, h.wx + 0.3, h.wy + 0.3], () => this.openContainer('body_' + corpse.id.slice(2), 'BODY: ' + ENEMIES[this.world.enemies[corpse.id.slice(2)].kind].name, LOOT[ENEMIES[this.world.enemies[corpse.id.slice(2)].kind].loot]));
+    if (corpse) return this.interactWhenAdjacent(h, [h.wx - 0.3, h.wy - 0.3, h.wx + 0.3, h.wy + 0.3], () => { this.erebus.opened('body_' + corpse.id.slice(2)); this.openContainer('body_' + corpse.id.slice(2), 'BODY: ' + ENEMIES[this.world.enemies[corpse.id.slice(2)].kind].name, LOOT[ENEMIES[this.world.enemies[corpse.id.slice(2)].kind].loot]); });
     // puerta
     if (h.door && (!b.doorOpen[h.door] || shift)) { const d = b.data.doors[h.door]; return this.interactWhenAdjacent(h, d.rect, () => this.useDoor(h.door!)); }
     // contenedor
     const ci = b.rectAt(h.wx, h.wy, b.data.containers.map((c) => c.rect), 0.7);
     if (ci >= 0) { const cdef = b.data.containers[ci];
       if (cdef.needsDoor && !b.doorOpen[cdef.needsDoor] && !this.dm) return this.localLog(`> Behind the ${b.data.doors[cdef.needsDoor]?.label || 'door'}. Open it first.`);
-      return this.interactWhenAdjacent(h, cdef.rect, () => this.openContainer(cdef.id, cdef.label, LOOT[cdef.loot === 'shipcargo' && this.free() ? 'shipcargo_free' : cdef.loot])); }
+      return this.interactWhenAdjacent(h, cdef.rect, () => this.erebus.unlock(cdef as any, () => { this.openContainer(cdef.id, cdef.label, LOOT[cdef.loot === 'shipcargo' && this.free() ? 'shipcargo_free' : cdef.loot]); this.erebus.opened(cdef.id); })); }
     // abordar la nave
     if (b.data.board && b.rectAt(h.wx, h.wy, [b.data.board.rect], 0.4) >= 0) return this.interactWhenAdjacent(h, b.data.board.rect, () => this.ship.boardClicked());
     if (h.b) return;
@@ -561,7 +563,7 @@ export class Game {
     // salidas
     // solo se cruza una salida si es el final del camino (antes, pasar por delante de una puerta abierta te sacaba del mapa)
     const b = this.board!; const last = (b.actors.get(this.myId())?.remaining ?? 0) === 0;
-    for (const ex of b.data.exits) if (last && Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && b.doorOpen[ex.door]) {
+    for (const ex of b.data.exits) if (last && Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && (!ex.door || b.doorOpen[ex.door])) {
       if (c && c.map === b.data.id) {
         if (c.map !== 'blockc') { this.localLog('> You cannot leave during combat.'); return; }
         // escapar del bloque C: sales del combate
@@ -571,7 +573,8 @@ export class Game {
         this.net.log(`> ${this.sheet.name} breaks out of cell block C!`);
       }
       this.board!.actors.get(this.myId())!.stop();
-      if (this.free() && !this.dm && !Game.FREE_MAPS.includes(ex.to)) { this.localLog('> The airlock stays shut: the landing party is not ready yet. (Erebus surface: coming soon)'); return; }
+      if (this.free() && b.data.id === 'mlr7' && ex.to === 'hangar') { this.enterMap('erebus_town', undefined, [8.2, -8.2]); return; }
+      if (this.free() && !this.dm && !Game.FREE_MAPS.includes(ex.to)) { this.localLog(`> The way to ${ex.label || ex.to.toUpperCase()} is snowed in. (Coming soon)`); return; }
       if (b.data.id === 'mlr7' && this.save.aboard) { const sh = this.world.ship; if (sh && sh.phase !== 'dock') { this.localLog('> The airlock is sealed in flight.'); return; } this.ship.disembark(); return; }
       this.enterMap(ex.to, undefined, ex.spawn); return;
     }
@@ -662,6 +665,7 @@ export class Game {
       if (this.combat() && !this.spendAP(quick ? 2 : 4)) return;
       const heal = rollDice(d.heal || '0').total; body.hp = Math.min(body.maxhp, body.hp + heal);
       if (d.stopsBleed) body.bleed = 0;
+      if (it.id === 'thermwrap') body.cold = Math.min(100, (body.cold ?? 100) + 30);
       it.uses = (it.uses ?? 1) - 1; if (it.uses <= 0) removeItem(this.save.inv, it.uid);
       this.net.log(`> ${this.sheet.name} uses ${d.name}${heal ? ` (+${heal} HP)` : ''}${d.stopsBleed ? ', bleeding stopped' : ''}.`);
       this.persist(); this.updateHud(); this.inv.refresh(); return;
@@ -771,6 +775,7 @@ export class Game {
     const ids = [this.myId(), ...Object.values(this.players).filter((p) => p.map === b.data.id && !p.dead && !p.dm && p.uid !== this.net.uid).map((p) => 'p:' + p.uid),
       ...Object.values(this.world.enemies || {}).filter((e) => e.map === b.data.id && !e.dead).map((e) => 'e:' + e.id)].filter((id) => !(id === this.myId() && this.dm));
     // la iniciativa solo ordena a los enemigos entre sí; los reclusos actúan juntos
+    if (this.free()) ids.splice(0, ids.length, ...this.erebus.nearFoes(ids));
     const rolls = ids.map((id) => ({ id, v: rollDice('1d20').total + this.entity(id).ini })).sort((a, b) => b.v - a.v);
     const order = rolls.map((r) => r.id);
     this.net.log(`> COMBAT! ${reason}`); if (this.free()) this.journal(`combat: ${reason.replace(/^> /, '')}`);
@@ -1069,6 +1074,7 @@ export class Game {
       this.applyHit(targetId, { dmg, zone: z, bleed, stun, from: A.name, t: Date.now() });
     }
     if (!hit) sendFx();
+    this.erebus.noise(attacker);
     this.net.log({ text, secret, dice: { d: d20, mod, vs, who: A.name, crit: d20 === 20 ? 'crit' : d20 === 1 ? 'fumble' : hit ? 'hit' : 'miss' } });
   }
   maxhpOf(id: string) { return id.startsWith('e:') ? this.world.enemies[id.slice(2)].maxhp : id === this.myId() ? this.save.body.maxhp : this.players[id.slice(2)]?.maxhp || 10; }

@@ -1,0 +1,172 @@
+// Modo libre · la superficie de Erebus: frío y oxígeno, patrullas de drones sin DM, cerraduras, terminal y máquina de la TEC, terminales con lore.
+import type { Game } from './game';
+import { ITEMS, ENEMIES, mkItem } from './data';
+import { findItem, activeWeapon } from './inventory';
+import { hexDist } from './hex';
+import * as UI from './panels';
+import { sfx } from './sfx';
+import { LORE } from './lore';
+
+/** mapas con clima: 'out' a la intemperie, 'shelter' techado sin calefacción, 'heated' con calefacción; la nave siempre recarga */
+type Cold = 'out' | 'shelter' | 'heated' | 'ship';
+const VEND: Record<string, { price: number; stock: number; extra?: Record<string, unknown> }> = {
+  scrap: { price: 2, stock: 6 }, circuit: { price: 3, stock: 6 }, chems: { price: 2, stock: 6 }, filament: { price: 2, stock: 6 }, cloth: { price: 2, stock: 6 },
+  medkit: { price: 12, stock: 2 }, nails: { price: 4, stock: 4 }, o2: { price: 8, stock: 2 }, thermwrap: { price: 5, stock: 3 },
+  'blueprint:hackkit': { price: 25, stock: 1 }, 'blueprint:stim': { price: 25, stock: 1 },
+};
+const SCRIP: Record<string, number> = { tec_store: 20, tec_audit: 30, tec_pest: 40, tec_depot: 100 };
+
+export class Erebus {
+  private coldT = 0; private warned = 0; antennaSeen = false;
+  constructor(private g: Game) { setInterval(() => this.tick(), 1000); setInterval(() => this.patrol(), 2500); }
+  get f() { return this.g.world.free || {}; }
+  climate(): Cold { const b = this.g.board; if (!b) return 'ship'; if (b.data.id.startsWith('mlr7')) return 'ship'; return ((b.data as any).cold as Cold) || 'ship'; }
+
+  // ---------------------------------------------------------------- frío y oxígeno
+  /** segundos de aire/calor que da el traje: sin traje dura poco, el forro y el tanque lo alargan */
+  drain() {
+    const ar = this.g.save.inv.slots.armor; const suit = ar?.id === 'suit'; let secs = suit ? 300 : 90;
+    if (ar?.mods?.includes('liner')) secs *= 1.5; if (ar?.mods?.includes('o2tank')) secs *= 1.5;
+    return 100 / secs;
+  }
+  tick() {
+    const g = this.g; if (!g.board || g.loading || !g.free() || g.dm) return this.hud(false);
+    const b = g.save.body; if (b.cold === undefined) b.cold = 100; const cl = this.climate(); const before = b.cold;
+    if (cl === 'out' && !b.dead) b.cold = Math.max(0, b.cold - this.drain());
+    else if (cl === 'heated') b.cold = Math.min(100, b.cold + 2);
+    else if (cl === 'ship') b.cold = Math.min(100, b.cold + 5);
+    if (cl === 'out' && b.cold <= 25 && this.warned < 1) { this.warned = 1; g.localLog('> AIR / WARMTH LOW. Get indoors or back to the ship.'); sfx('alarm'); }
+    if (b.cold > 30) this.warned = 0;
+    if (cl === 'out' && b.cold <= 0 && !b.dead && ++this.coldT % 6 === 0) {
+      b.hp -= 1; g.net.log(`> ${g.sheet.name} is freezing (-1).`); if (b.hp <= 0) { g.die(); g.journal('froze to death outside'); } g.updateHud();
+    }
+    if (Math.floor(before) !== Math.floor(b.cold)) { if (Math.floor(b.cold) % 5 === 0) g.persist(); }
+    // encargo: revisar la antena exterior y volver
+    if (this.antennaSeen && cl === 'ship') { this.antennaSeen = false; g.home.complete('walk'); }
+    this.hud(cl !== 'ship' || b.cold < 100);
+  }
+  hud(show: boolean) {
+    let el = document.getElementById('coldbar');
+    if (!show) { if (el) el.style.display = 'none'; return; }
+    if (!el) { el = document.createElement('div'); el.id = 'coldbar'; document.getElementById('stage')!.appendChild(el); }
+    const v = Math.round(this.g.save.body.cold ?? 100); const cl = this.climate();
+    el.style.display = ''; el.className = v <= 25 ? 'low' : '';
+    el.innerHTML = `<span>AIR / WARMTH</span><i><u style="width:${v}%"></u></i><b>${v}%</b><small>${cl === 'out' ? 'OUTSIDE' : cl === 'heated' ? 'HEATED' : cl === 'shelter' ? 'SHELTER' : 'SHIP'}</small>`;
+  }
+
+  // ---------------------------------------------------------------- patrullas de drones (sin DM)
+  controller() {
+    const g = this.g; const map = g.board?.data.id; if (!map) return false;
+    const here = Object.values(g.players).filter((p) => p.map === map && !p.dead);
+    const dm = here.find((p) => p.dm); if (dm) return dm.uid === g.net.uid;
+    const u = here.filter((p) => !p.dm).map((p) => p.uid).sort(); return u[0] === g.net.uid;
+  }
+  patrol() {
+    const g = this.g; const b = g.board; if (!b || g.loading || !g.free() || g.combat() || !this.controller()) return;
+    const routes = (b.data as any).patrols as Record<string, number[][]> | undefined; if (!routes) return;
+    for (const [id, pts] of Object.entries(routes)) {
+      const e = g.world.enemies?.[id]; if (!e || e.dead || e.map !== b.data.id) continue;
+      const leg = ((e as any).leg || 0) % pts.length; const goal = b.map.nearestWorld(pts[leg][0], pts[leg][1]); const from = b.map.get(e.q, e.r); if (!from) continue;
+      if (hexDist(from, goal) <= 1) { g.net.setWorld(`enemies/${id}/leg`, leg + 1); continue; }
+      const p = g.pathFor(from, goal, 'e:' + id); if (p.length < 2) { g.net.setWorld(`enemies/${id}/leg`, leg + 1); continue; }
+      const step = p[Math.min(2, p.length - 1)];
+      g.net.setWorld(`enemies/${id}`, { ...e, q: step.q, r: step.r });
+      // el dron ve a alguien: empieza el combate
+      const seen = Object.values(g.players).find((pl) => pl.map === b.data.id && !pl.dm && !pl.dead && (() => { const h = b.map.get(pl.q, pl.r); return !!h && hexDist(h, step) <= 7 && b.los(step.wx, step.wy, h.wx, h.wy); })());
+      if (seen && !(g.hiddenUntil > Date.now())) { g.startCombat(`> ${ENEMIES[e.kind].name} detects ${seen.name}!`, true); return; }
+    }
+  }
+  /** en el modo libre solo pelean los drones cercanos; un disparo sin silenciador atrae a los demás */
+  nearFoes(ids: string[]) {
+    const g = this.g; const b = g.board!; const pl = Object.values(g.players).filter((p) => p.map === b.data.id && !p.dm).map((p) => b.map.get(p.q, p.r)).filter(Boolean);
+    return ids.filter((id) => { if (!id.startsWith('e:') || id.startsWith('e:holo')) return true; const h = g.hexOf(id); return !!h && pl.some((p) => hexDist(p!, h) <= 10); });
+  }
+  noise(attacker: string) {
+    const g = this.g; if (!g.free() || attacker !== g.myId()) return; const w = activeWeapon(g.save.inv); const d = w ? ITEMS[w.id].weapon : null;
+    if (!d || d.skill !== 'FIREARMS' || w!.mods?.includes('silencer')) return;
+    const c = g.combat(); const b = g.board!; const me = g.hexOf(g.myId()); if (!c || !me) return;
+    const join = Object.values(g.world.enemies || {}).filter((e) => e.map === b.data.id && !e.dead && !c.order.includes('e:' + e.id) && (() => { const h = b.map.get(e.q, e.r); return !!h && hexDist(h, me) <= 16; })());
+    if (!join.length) return;
+    g.net.setWorld(`combats/${c.map}/order`, [...c.order, ...join.map((e) => 'e:' + e.id)]);
+    g.net.log(`> The gunshot echoes. ${join.map((e) => ENEMIES[e.kind].name).join(', ')} ${join.length > 1 ? 'come' : 'comes'} to investigate.`);
+  }
+
+  // ---------------------------------------------------------------- cerraduras
+  /** contenedor con cerradura: ganzúa (+2) o herramientas; Ingeniería contra su dificultad */
+  unlock(cdef: { id: string; label: string; lock?: number }, open: () => void) {
+    const g = this.g; const map = g.board!.data.id;
+    if (!cdef.lock || g.world.unlocked?.[map]?.[cdef.id] || g.dm) return open();
+    const pick = findItem(g.save.inv, (i) => i.id === 'lockpick' || i.id === 'crowbar');
+    const ok = g.skillRoll('ENGINEERING', cdef.lock, `picks the lock of the ${cdef.label}`, false, pick ? 2 : 0);
+    if (!ok) { sfx('locked'); return g.localLog(pick ? '> The lock holds. Try again.' : '> Locked. A LOCKPICK would help (+2).'); }
+    g.net.setWorld(`unlocked/${map}/${cdef.id}`, true); g.journal(`picked the lock of the ${cdef.label}`); open();
+  }
+  opened(id: string) {
+    if (id === 'dorm_store') this.tecTask('tec_store');
+    if (id.startsWith('body_md_')) this.tecTask('tec_pest');
+  }
+  tecTask(id: string) { if (this.f.tec) this.g.home.complete(id); }
+  payScrip(id: string) { const n = SCRIP[id]; if (n) { this.g.home.give(mkItem('scrip', { qty: n })); this.g.localLog(`> +${n} TEC SCRIP.`); this.g.persist(); } }
+
+  // ---------------------------------------------------------------- terminales
+  terminal(id: string) {
+    const g = this.g;
+    if (id === 'tec') return this.tecPanel();
+    if (id === 'vend') return this.vendPanel();
+    if (id === 'antenna') { this.antennaSeen = true; sfx('beep'); return g.localLog('> The antenna is iced over but intact. Head back to the ship.'); }
+    if (id.startsWith('lore_')) return this.lorePanel(id.slice(5));
+  }
+  tecPanel() {
+    const g = this.g; const reg = !!this.f.tecReg?.[g.net.uid];
+    UI.panel('TEC // WORK ORDERS', 380, 220, '', (el) => {
+      const rows = ['tec_store', 'tec_audit', 'tec_pest', 'scope', 'tec_double', 'tec_depot'].map((t) => { const d = this.f.tasks?.[t]; const T = g.home.task(t)!;
+        return `<div class="rc${d ? ' dim' : ''}"><div><b>${T.title}</b> ${d ? `<b class="ok">DONE · ${UI.esc(d.name)}</b>` : ''}<br><small>${UI.esc(T.text)}</small><br><small class="dim">PAY: ${UI.esc(T.reward)}</small></div></div>`; }).join('');
+      el.querySelector('.scr')!.innerHTML = `<p class="pre">TSIOLKOVSKY EXTRACTION COMBINE
+SHACKLETON ROW CONCESSION · SHIFT TERMINAL 04</p>
+        ${reg ? `<p>Welcome back, <b>${UI.esc(g.sheet.name)}</b>. Your output is noted.</p>` : `<p>NEW PERSONNEL DETECTED. No contract on file.</p><div class="row"><button class="key rg">REGISTER AS WORKER</button></div>`}
+        <h4>OPEN WORK ORDERS</h4><div class="rcl">${rows}</div>`;
+      el.querySelector('.rg')?.addEventListener('click', () => this.register());
+    });
+  }
+  register() {
+    const g = this.g; g.net.setWorld(`free/tecReg/${g.net.uid}`, true);
+    if (!this.f.tec) { g.net.setWorld('free/tec', true); g.net.log('> TEC TERMINAL: "Welcome to Shackleton Row. Your shift starts now." Work orders are open.'); }
+    g.home.give(mkItem('scrip', { qty: 5 })); g.persist(); g.inv.refresh();
+    g.localLog('> Signing bonus: 5 TEC SCRIP. Spend it at the company vending machine.'); g.journal('registered as a TEC worker'); sfx('beep'); UI.refreshOpen(g);
+  }
+  stock(k: string) { const s = this.f.vend?.[k.replace(':', '_')]; return s === undefined ? VEND[k].stock : s; }
+  vendPanel() {
+    const g = this.g;
+    UI.panel('TEC VENDING', 360, 230, '', (el) => {
+      const have = g.home.count('scrip');
+      const rows = Object.entries(VEND).map(([k, v]) => { const [id, bp] = k.split(':'); const n = this.stock(k);
+        const name = bp ? `BLUEPRINT: ${g.home.recipe(bp)?.name || bp}` : ITEMS[id].name;
+        return `<div class="rc${n ? '' : ' dim'}"><div><b>${UI.esc(name)}</b><br><small>${v.price} SCRIP · ${n ? n + ' LEFT' : 'SOLD OUT'}</small></div><button class="key by" data-k="${k}"${n && have >= v.price ? '' : ' disabled'}>BUY</button></div>`; }).join('');
+      el.querySelector('.scr')!.innerHTML = `<p>"Company goods at company prices." · YOU HAVE <b>${have}</b> SCRIP</p><div class="rcl">${rows}</div>`;
+      el.querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => this.buy((b as HTMLElement).dataset.k!)));
+    });
+  }
+  async buy(k: string) {
+    const g = this.g; const v = VEND[k]; if (g.home.count('scrip') < v.price) return g.localLog('> Not enough scrip.');
+    const ok = await g.net.transact(`free/vend/${k.replace(':', '_')}`, (cur) => { const n = cur ?? v.stock; return n > 0 ? n - 1 : undefined; });
+    if (!ok) return g.localLog('> SOLD OUT.');
+    g.home.take('scrip', v.price); const [id, bp] = k.split(':'); g.home.give(mkItem(id, bp ? { bp } : id === 'scrap' || ITEMS[id].stack ? { qty: 1 } : {}));
+    g.persist(); g.inv.refresh(); sfx('pickup'); g.journal(`bought ${bp ? 'a blueprint' : ITEMS[id].name} at the TEC machine`); UI.refreshOpen(g);
+  }
+  lorePanel(k: string) {
+    const g = this.g; const L = LORE[k]; if (!L) return;
+    if (L.hack && !g.world.unlocked?.[g.board!.data.id]?.['lore_' + k]) {
+      const kit = findItem(g.save.inv, (i) => i.id === 'bypass' || i.id === 'wristterm');
+      const ok = g.skillRoll('HACKING', L.hack, `cracks the ${L.title}`, false, kit ? 2 : 0);
+      if (!ok) { sfx('locked'); return g.localLog('> ACCESS DENIED.' + (kit ? '' : ' A HACKING KIT would help (+2).')); }
+      g.net.setWorld(`unlocked/${g.board!.data.id}/lore_${k}`, true); if (k === 'foreman') this.tecTask('tec_audit');
+    }
+    let sel = 0; sfx('talk');
+    UI.panel(L.title, 420, 240, '', (el) => {
+      el.querySelector('.scr')!.innerHTML = `<div class="term"><div class="tl">${L.entries.map((e, i) => `<div class="te${i === sel ? ' on' : ''}" data-i="${i}">${UI.esc(e.title)}</div>`).join('')}</div>
+        <div class="tb pre">${UI.esc(L.entries[sel].approved ? L.entries[sel].text : '[ENTRY CORRUPTED · RECOVERY PENDING]')}</div></div>`;
+      el.querySelectorAll('[data-i]').forEach((d) => d.addEventListener('click', () => { sel = +(d as HTMLElement).dataset.i!; sfx('click'); UI.refreshOpen(g); }));
+    });
+    g.journal(`read the ${L.title}`);
+  }
+}

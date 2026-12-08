@@ -197,12 +197,28 @@ export const LOOT: Record<string, [string, Partial<ItemInst>?][]> = {
   // modo libre: la cubierta inferior de la MLR-7 empieza con repuestos para los primeros encargos
   shipstart: [['scrap', { qty: 6 }], ['circuit', { qty: 3 }], ['chems', { qty: 4 }], ['filament', { qty: 4 }], ['cloth', { qty: 3 }]],
   empty: [],
-  shipcargo_free: [['powercell'], ['ration'], ['water']],
+  shipcargo_free: [['ration'], ['water'], ['bandage']],
+  // Erebus · Shackleton Row (botín finito: cada contenedor se llena una sola vez)
+  lzcrate: [['powercell'], ['thermwrap'], ['scrap', { qty: 2 }]],
+  podlocker: [['photo'], ['cloth', { qty: 2 }], ['ration']],
+  towncar: [['toolkit'], ['scrap', { qty: 3 }], ['o2']],
+  townminer: [['pick'], ['circuit', { qty: 2 }], ['blueprint', { bp: 'o2tank' }]],
+  towncrates: [['chems', { qty: 3 }], ['filament', { qty: 3 }], ['ration'], ['water']],
+  townshed: [['crowbar'], ['scrap', { qty: 4 }], ['blueprint', { bp: 'pockets' }]],
+  dormlockers: [['cloth', { qty: 2 }], ['pills'], ['scrip', { qty: 6 }], ['photo']],
+  dormstore: [['hauler'], ['ration'], ['ration'], ['water'], ['blueprint', { bp: 'extmag' }], ['filament', { qty: 2 }]],
+  cantinakitchen: [['knife'], ['ration'], ['ration'], ['ration'], ['water'], ['chems', { qty: 2 }]],
+  foremansafe: [['scrip', { qty: 40 }], ['blueprint', { bp: 'nailgun' }], ['revolver', { ammo: 3 }], ['ammo44', { qty: 6 }]],
+  clinicmeds: [['medkit'], ['bandage'], ['biogel'], ['chems', { qty: 3 }], ['blueprint', { bp: 'stim' }]],
+  nursery: [['photo'], ['cloth', { qty: 1 }], ['blueprint', { bp: 'silencer' }]],
+  md_patrol: [['circuit', { qty: 1 }], ['scrap', { qty: 1 }]], md_welder: [['circuit', { qty: 1 }], ['scrap', { qty: 2 }], ['cell', { qty: 6 }]],
+  md_lifter: [['circuit', { qty: 2 }], ['scrap', { qty: 3 }]],
 };
 
 export interface EnemyDef { name: string; short: string; wpn: string; hp: number; def: number; atk: number; weapon: WeaponDef; ap: number; ini: number; sprite: string; loot: string; flying?: boolean;
   /** telegraph: marca una zona roja en su turno y dispara ahí en el siguiente (lo mueve siempre la IA). talk: se le puede convencer de rendirse */
   telegraph?: boolean; talk?: boolean;
+  /** color y tamaño del sprite (drones de mantenimiento de la TEC) */ tint?: number; scale?: number;
   /** holograma del simulador: no deja botín y el daño que hace no es real */ holo?: boolean }
 // Escena 1 es la introducción: enemigos de nivel novato. Simulado (Monte Carlo, reglas del juego, reclusos a puño limpio):
 // 5 reclusos ganan ~100% y muere alguien ~2% de las veces; 4 reclusos ~6%; 3 reclusos ~22%.
@@ -217,6 +233,13 @@ export const ENEMIES: Record<string, EnemyDef> = {
     weapon: { dmg: '1d4', ap: 3, range: 4, mag: 0, skill: 'FIREARMS', stun: 18 } },
   brann: { name: 'SGT. BRANN', short: 'SGT. BRANN', wpn: 'RIFLE', hp: 14, def: 12, atk: 3, ap: 6, ini: 2, sprite: 'brann', loot: 'brann',
     weapon: { dmg: '1d6', ap: 4, range: 14, mag: 20, skill: 'FIREARMS', two: true } },
+  // Erebus: drones de mantenimiento de la TEC (ven a cualquier humano como «personal no autorizado»)
+  md_patrol: { name: 'PATROL DRONE', short: 'PATROL', wpn: 'STUN PROD', hp: 6, def: 12, atk: 1, ap: 7, ini: 3, sprite: 'drone', loot: 'md_patrol', flying: true,
+    weapon: { dmg: '1d4', ap: 3, range: 3, mag: 0, skill: 'FIREARMS', stun: 19 } },
+  md_welder: { name: 'WELDER DRONE', short: 'WELDER', wpn: 'ARC TORCH', hp: 10, def: 11, atk: 2, ap: 5, ini: 2, sprite: 'drone', loot: 'md_welder', flying: true, tint: 0xffa060,
+    weapon: { dmg: '1d8', ap: 3, range: 1, mag: 0, skill: 'MELEE' } },
+  md_lifter: { name: 'CARGO LIFTER', short: 'LIFTER', wpn: 'CLAMPS', hp: 18, def: 10, atk: 2, ap: 4, ini: 0, sprite: 'drone', loot: 'md_lifter', flying: true, tint: 0xffd25a, scale: 1.35,
+    weapon: { dmg: '1d10', ap: 4, range: 1, mag: 0, skill: 'MELEE' } },
   // simulador de la MLR-7 (modo libre)
   holo_guard: { name: 'HOLO-GUARD', short: 'HOLO', wpn: 'PISTOL', hp: 10, def: 11, atk: 1, ap: 5, ini: 1, sprite: 'guard', loot: 'empty', holo: true,
     weapon: { dmg: '1d6', ap: 4, range: 8, mag: 6, skill: 'FIREARMS' } },

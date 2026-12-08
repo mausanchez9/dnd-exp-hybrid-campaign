@@ -32,7 +32,8 @@ async def main():
         if ex:
             await a.evaluate("""() => { const g=window.nox, b=g.board, ex=b.data.exits.find(e=>e.to==='hangar'); g.net.setWorld('doors/mlr7/'+ex.door, {open:true}); }"""); await a.wait_for_timeout(400)
             await a.evaluate("""() => { const g=window.nox, ex=g.board.data.exits.find(e=>e.to==='hangar'); g.teleportNear(ex.at[0], ex.at[1]); }"""); await a.wait_for_timeout(1500)
-            check(await a.evaluate("() => window.nox.board.data.id")=='mlr7', f'la esclusa no lleva a la prisión en el modo libre (salidas: {ex})')
+            await a.wait_for_timeout(2500)
+            check(await a.evaluate("() => window.nox.board.data.id")=='erebus_town', f'en el modo libre la esclusa lleva a Erebus, no a la prisión (salidas: {ex})')
         # registro del DM
         await a.wait_for_timeout(500)
         j=await dm.evaluate("() => JSON.parse(localStorage.getItem('nox-journal')||'[]').map(e=>e.name+': '+e.text)")

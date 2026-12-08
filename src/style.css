@@ -372,3 +372,15 @@ body { display: flex; align-items: center; justify-content: center; }
 .rc .miss { color: #e0603a; }
 .rc .ok { color: #6fe09a; }
 .rc.dim { opacity: 0.55; }
+
+/* Erebus: aire y calor del traje */
+#coldbar { position: absolute; left: 8px; top: 22px; z-index: 17; display: grid; grid-template-columns: auto 60px auto auto; gap: 4px; align-items: center; background: rgba(4,9,11,.65); padding: 2px 5px; border-radius: 2px; font: 6px 'Silkscreen'; color: #8fd3dc; pointer-events: none; }
+#coldbar i { height: 4px; background: #1f3b40; } #coldbar u { display: block; height: 4px; background: #9fe7f0; }
+#coldbar.low { color: #ff8a6a; } #coldbar.low u { background: #ff5847; animation: blink 0.8s steps(2) infinite; }
+#coldbar small { color: #5f8f96; }
+/* terminales de lore */
+.term { display: grid; grid-template-columns: 130px 1fr; gap: 6px; min-height: 180px; }
+.term .tl { border-right: 1px solid #1d3a3c; }
+.term .te { font: 7px 'Silkscreen'; color: #4fbf8a; padding: 2px 3px; cursor: pointer; }
+.term .te.on, .term .te:hover { background: #10302a; color: #9ff7c0; }
+.term .tb { font: 13px 'VT323', monospace; color: #7ff0a8; white-space: pre-wrap; line-height: 1.15; text-shadow: 0 0 3px rgba(80,255,160,.4); }
