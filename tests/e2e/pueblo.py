@@ -62,7 +62,7 @@ async def main():
         await a.evaluate("() => window.nox.inv.close()")
         await use_term(a,'lore_dorm',3000)
         t=await a.evaluate("() => document.querySelector('.term')?.innerText || ''")
-        check('SHIFT' in await a.evaluate("() => document.querySelector('.hw .plate')?.innerText || ''") and 'RECOVERY PENDING' in t, 'la terminal del dormitorio abre, con los textos pendientes de aprobación')
+        check('SHIFT' in await a.evaluate("() => document.querySelector('.hw .plate')?.innerText || ''") and 'Quota up' in t, 'la terminal del dormitorio abre con sus textos aprobados')
         await a.screenshot(path=f'{SHOTS}/p5_terminal.png')
         # casa del capataz: terminal que se hackea
         await goto(a,'er_foreman')

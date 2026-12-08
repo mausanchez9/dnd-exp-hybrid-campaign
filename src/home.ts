@@ -61,6 +61,7 @@ export class Home {
   private simEnding = false;
   constructor(private g: Game) { setInterval(() => this.tick(), 500); }
   get f() { return this.g.world.free || {}; }
+  simActive() { return !!this.simSnap || (!!this.f.sim?.active && this.g.board?.data.id === 'mlr7d'); }
   task(id: string) { return TASKS.find((t) => t.id === id); }
   recipe(id: string) { return RECIPES.find((r) => r.id === id); }
   known(id: string) { return !!RECIPES.find((r) => r.id === id)?.known || !!this.f.known?.[id]; }
@@ -99,6 +100,7 @@ export class Home {
     const g = this.g; if (!g.free()) return g.localLog('> The lower deck is dark. (Free mode only)');
     if (id === 'board') return this.board();
     if (id === 'bunk') return this.bunk();
+    if (id === 'med' && g.rescue.carrying) return UI.confirm(g, 'MEDBAY', `Put ${g.rescue.bodies[g.rescue.carrying]?.name || 'them'} in the pod and try to revive?\n(a MEDKIT guarantees it; if not, MEDICINE 12)`, () => g.rescue.revive());
     if (!this.powered()) { sfx('locked'); return g.localLog(`> ${ST_NAME[id]}: NO POWER. Check the TASK BOARD.`); }
     if (id === 'repair') return this.repair();
     if (id === 'sim') return this.simPanel();

@@ -13,6 +13,7 @@ import * as NPC from './npc';
 import { Atmos } from './atmos';
 import { Home } from './home';
 import { Erebus } from './erebus';
+import { Rescue } from './rescue';
 import { sfx, ambient } from './sfx';
 
 const W = 640, SCENE_H = 310;
@@ -20,7 +21,7 @@ type SpriteSet = Awaited<ReturnType<typeof loadSprite>>;
 interface Save { bgItems?: string; look?: string; sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean; cold?: number }; map: string; q?: number; r?: number; aboard?: boolean; restAt?: number }
 
 export class Game {
-  app!: Application; board?: Board; hud = new Hud(); inv!: InvUI; trading!: Trading; ship!: Ship; home!: Home; erebus!: Erebus;
+  app!: Application; board?: Board; hud = new Hud(); inv!: InvUI; trading!: Trading; ship!: Ship; home!: Home; erebus!: Erebus; rescue!: Rescue;
   sprites: Record<string, SpriteSet> = {};
   me!: PlayerState; save!: Save; players: Record<string, PlayerState> = {}; world: World;
   hover?: Hex; preview: Hex[] = []; tracer = new Graphics(); loading = false; lastDice = 0; lastFx = 0; aiBusy = false; lastRoll = 0;
@@ -73,7 +74,7 @@ export class Game {
         const keep = items.filter((i) => !removed.includes(i.uid) && !mv.some((a) => a.uid === i.uid));
         for (const a of [...mv, ...added]) { if (fits(keep, 8, 6, a, a.x, a.y)) keep.push(a); else if (!autoPlace(keep, 8, 6, a)) return undefined; }
         return { items: keep, opened: true };
-      }).then((ok) => { if (ok && took.length) this.journal(`took ${took.join(', ')} from ${this.board?.data.containers.find((c) => c.id === id)?.label || id}`); return ok; }); },
+      }).then((ok) => { if (ok && removed.length) this.rescue.tag(removed, id); if (ok && took.length) this.journal(`took ${took.join(', ')} from ${this.board?.data.containers.find((c) => c.id === id)?.label || id}`); return ok; }); },
       useItem: (it) => this.useItem(it), inCombat: () => !!this.combatHere(), spendAP: (n) => this.spendAP(n), canSpend: (n) => this.canSpend(n), enemyDef: () => 12,
     });
     this.me = { uid: this.net.uid, name: this.sheet.name, dm: this.dm, map: this.save.map, q: 0, r: 0, dir: 2, moving: false, t: Date.now(),
@@ -87,7 +88,7 @@ export class Game {
     if (!this.dm && this.free() && !Game.FREE_MAPS.includes(this.save.map)) { this.save.map = 'mlr7d'; this.save.q = undefined; this.save.r = undefined; this.save.aboard = false; this.persist(); }
     await this.enterMap(this.save.map, this.save.q !== undefined ? [this.save.q, this.save.r!] : undefined);
     this.net.log(`> ${this.sheet.name}${this.dm ? ' [DM]' : ''} connected.`);
-    this.trading = new Trading(this); this.ship = new Ship(this); this.home = new Home(this); this.erebus = new Erebus(this);
+    this.trading = new Trading(this); this.ship = new Ship(this); this.home = new Home(this); this.erebus = new Erebus(this); this.rescue = new Rescue(this);
     document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.key, #hotspots div, .task, .unit, .zonebtn, .skill, .it.act, .st .key')) sfx('click'); }, true);
     this.bindInput(); this.bindButtons(); if (this.dm) UI.roster(this);
     this.ship.restore(); this.grantBackground();
@@ -135,6 +136,7 @@ export class Game {
     this.syncPlayers(); this.syncEnemies(); this.syncNpcs();
     this.refreshFog(); b.centerOn(h.x, h.y, false);
     ambient(id, !!this.combatIn(id), this.world.ship?.phase === 'chase' && id === 'mlr7');
+    if (this.free() && id.startsWith('mlr7')) this.rescue?.safeAboard();
     if (this.journalMap !== id) { this.journalMap = id; this.journal(`entered ${data.name.replace(/\s*\/\/\s*/, ' · ')}`); }
     if (this.free() && id === 'mlr7d' && !this.dm && !this.freeShown) { this.freeShown = true; setTimeout(() => UI.banner('ORBIT · EREBUS', 'Free time. Explore, scavenge and learn the ship at your own pace.', 'cyan', 6000), 900); }
     if (!this.dm) { let seen = false; try { seen = !!localStorage.getItem('nox-tips'); localStorage.setItem('nox-tips', '1'); } catch { /* */ }
@@ -177,6 +179,8 @@ export class Game {
   private talkSeen = Date.now(); private heatSteps = 0;
   flag(k: string) { return !!this.world.flags?.[k]; }
   /** llevar a mi recluso a la casilla libre más cercana a un punto (atajos) */
+  /** pone mi personaje en una casilla exacta (cuando alguien carga mi cuerpo) */
+  teleportHex(q: number, r: number) { const b = this.board!; const h = b.map.get(q, r); if (!h) return; const a = b.actors.get(this.myId())!; a.stop(); a.hex = h; a.place(h.x, h.y); this.me.q = q; this.me.r = r; this.save.q = q; this.save.r = r; this.publish(); }
   teleportNear(wx: number, wy: number) {
     const b = this.board!; const occ = this.occupied(this.myId());
     const h = b.map.hexes.filter((x) => !x.b && !occ.has(key(x.q, x.r))).sort((p, q) => Math.hypot(p.wx - wx, p.wy - wy) - Math.hypot(q.wx - wx, q.wy - wy))[0]; if (!h) return;
@@ -409,6 +413,8 @@ export class Game {
     }
     // salidas y puertas: casillas resaltadas para que se vea a dónde ir
     const slow = 0.5 + 0.5 * Math.sin(performance.now() / 400);
+    // baliza: el cuerpo de un recluso caído late en rojo
+    if (this.free()) for (const bd of Object.values(this.rescue?.bodies || {})) if (bd.map === b.data.id) { const h = b.map.get(bd.q, bd.r); if (h) g.poly(h.poly.flat()).fill({ color: 0xff3a2a, alpha: 0.15 + 0.2 * slow }).stroke({ color: 0xff5847, alpha: 0.9, width: 1 }); }
     for (const ex of b.data.exits) for (const h of b.map.hexes) if (Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && (b.isVisible(h) || this.dm))
       g.poly(h.poly.flat()).fill({ color: (!ex.door || b.doorOpen[ex.door]) ? 0x3cd17a : 0xff7a2a, alpha: 0.12 + 0.12 * slow }).stroke({ color: (!ex.door || b.doorOpen[ex.door]) ? 0x6fe09a : 0xffa04a, alpha: 0.75, width: 1 });
     for (const h of b.map.hexes) if (h.door && !b.doorOpen[h.door] && (b.isVisible(h) || this.dm) && !b.data.exits.some((ex) => Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65))
@@ -462,6 +468,7 @@ export class Game {
       if (this.dm && e.key === 'Tab') { e.preventDefault(); this.cycleUnit(e.shiftKey ? -1 : 1); }
       if (['1', '2', '3', '4'].includes(e.key)) { const it = this.save.inv.slots[('q' + e.key) as 'q1']; if (it) this.useItem(it, true); }
       if (e.key === 'r' || e.key === 'R') { if (!this.inv.isOpen()) this.reload(); }
+      if ((e.key === 'x' || e.key === 'X') && this.rescue?.carrying) this.rescue.putDown();
     });
     addEventListener('keyup', (e) => keys.delete(e.key));
     this.app.ticker.add(() => {
@@ -507,6 +514,9 @@ export class Game {
     // DM: clic izquierdo sobre un enemigo lo selecciona (el clic derecho le da órdenes)
     if (target) return this.dm ? this.selectUnit(target.id, false) : this.aimAt(target.id);
     // otro recluso: pedirle un trueque
+    // recluso caído (modo libre): cargarlo o buscar en su bolsa
+    const fallen = this.free() ? this.actorAt(h, (a) => (a.id.startsWith('b:') || (a.id.startsWith('p:') && a.id !== this.myId() && this.isDead(a.id))) && !!this.rescue.bodyAt(a.id)) : undefined;
+    if (fallen && !this.dm && !this.save.body.dead) return this.interactWhenAdjacent(h, [h.wx - 0.4, h.wy - 0.4, h.wx + 0.4, h.wy + 0.4], () => this.rescue.bodyPanel(fallen.id.slice(2)));
     const mate = this.actorAt(h, (a) => a.id.startsWith('p:') && a.id !== this.myId() && !this.isDead(a.id));
     if (mate && !this.dm) return this.trading.request(mate.id.slice(2));
     if (inCombatHere && !this.myTurn() && !this.dm) return this.localLog('> Not your turn.');
@@ -543,7 +553,7 @@ export class Game {
     if (c && c.map === b.data.id && !this.dm) { const steps = Math.floor(this.apOf(this.myId()) / this.moveCost()); if (steps <= 0) return this.localLog('> No AP left. End your turn.'); p = p.slice(0, steps + 1); }
     if (weight(this.save.inv) > carryMax(this.sheet, this.save.inv) * 2) return this.localLog('> Overloaded. You cannot move.');
     // fuera de combate se camina más rápido (cruzar el pasillo tardaba 11 s)
-    const over = weight(this.save.inv) > carryMax(this.sheet, this.save.inv); mine.stepMs = over ? 520 : c && c.map === b.data.id ? 330 : 210;
+    const over = weight(this.save.inv) > carryMax(this.sheet, this.save.inv); mine.stepMs = over || this.rescue?.carrying ? 520 : c && c.map === b.data.id ? 330 : 210;
     mine.walk(p); this.me.moving = true;
   }
   onMyStep(h: Hex) {
@@ -735,7 +745,7 @@ export class Game {
       if (b.hp <= 0) this.die();
     }
     if (c.kind === 'full' && !b.dead) { b.hp = b.maxhp; b.bleed = 0; b.zones = {}; b.stun = false; this.net.log(`> ${name} is fully restored.`); }
-    if (c.kind === 'revive') { b.dead = false; b.hp = Math.max(b.hp, Math.ceil(b.maxhp / 2)); b.bleed = 0; b.stun = false; b.zones = {}; this.board?.actors.get(this.myId())?.setDead(false); this.net.log(`> ${name} is back on their feet.`); }
+    if (c.kind === 'revive') { b.dead = false; b.hp = Math.max(b.hp, Math.ceil(b.maxhp / 2)); b.bleed = 0; b.stun = false; b.zones = {}; this.board?.actors.get(this.myId())?.setDead(false); this.net.log(`> ${name} is back on their feet.`); this.rescue?.revived(); this.persist(); this.updateHud(); }
     if (c.kind === 'give' && c.item && ITEMS[c.item]) {
       const d = ITEMS[c.item]; const it = mkItem(c.item, d.stack ? { qty: Math.max(1, Math.min(d.stack, c.n || d.stack)) } : {}); const inv = this.save.inv;
       const ok = autoPlace(inv.pockets, 4, 2, it) || (packSize(inv)[0] > 0 && autoPlace(inv.pack, ...packSize(inv), it));
@@ -1097,7 +1107,7 @@ export class Game {
     if (body.hp <= 0) this.die();
     this.persist(); this.updateHud(); this.inv.refresh();
   }
-  die() { const body = this.save.body; body.hp = 0; body.dead = true; this.board?.actors.get(this.myId())?.setDead(true); this.net.log(`> ${this.sheet.name} IS DEAD.`); this.journal('died'); }
+  die() { const body = this.save.body; body.hp = 0; body.dead = true; this.board?.actors.get(this.myId())?.setDead(true); if (this.free() && !this.dm) { this.rescue?.onDeath(); return; } this.net.log(`> ${this.sheet.name} IS DEAD.`); this.journal('died'); }
   throwGrenade(h: Hex) {
     const it = this.throwing; if (!it) return; const gd = ITEMS[it.id].grenade!;
     const b = this.board!, from = this.hexOf(this.myId())!;

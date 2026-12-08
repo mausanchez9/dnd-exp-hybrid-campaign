@@ -162,6 +162,7 @@ Click another inmate: barter.</p>
       ${g.world.outcome ? `<p class="dim">LAST JUMP → ${esc(g.world.outcome.dest)} · ${g.world.outcome.state.toUpperCase()} · PURGED ${g.world.outcome.purge.join(', ').toUpperCase() || '—'} · HULL ${g.world.outcome.hull}/${g.world.outcome.max}${g.world.outcome.passengers?.length ? ` · ABOARD ${esc(g.world.outcome.passengers.join(', '))}` : ''}</p>` : ''}
       <h4>FREE MODE <small class="dim">(Erebus, between sessions 0 and 1)</small></h4>
       <div class="row"><button class="key fm">${g.free() ? 'FREE MODE: ON' : 'FREE MODE: OFF'}</button><button class="key jr">JOURNAL</button></div>
+      ${g.free() && Object.keys(g.world.free?.bodies || {}).length ? `<div class="row echo"><span>DOWN:</span>${Object.entries(g.world.free.bodies).map(([u, bd]: [string, any]) => `<button class="key rv" data-rv="${u}">REVIVE ${esc(bd.name)}</button>`).join('')}</div>` : ''}
       ${g.free() ? `<div class="row echo"><span>MERCY LIFT</span><input class="mc" maxlength="10" placeholder="code" value="${esc(String(g.world.free?.mercy?.code || ''))}"><button class="key ms">SET</button><button class="key ma">${g.world.free?.mercy?.active ? 'KEYPAD: LIVE' : 'KEYPAD: DEAD'}</button><button class="key sm">SYSTEM MAP</button></div>${g.world.free?.mercyOpen ? '<p class="ok">THE LIFT WAS OPENED.</p>' : ''}` : ''}
       <div class="row"><button class="key ch">${g.world.challenge?.active ? 'RESET HANGAR CHALLENGE' : 'START HANGAR CHALLENGE'}</button><button class="key bridge">MLR-7 BRIDGE</button></div>`;
     el.querySelector('.cb')!.addEventListener('click', () => (g.combat() ? g.endCombat('> The DM ends the combat.') : g.startCombat('The DM calls it.')));
@@ -179,6 +180,7 @@ Click another inmate: barter.</p>
     el.querySelector('.ms')?.addEventListener('click', () => { const v = (el.querySelector('.mc') as HTMLInputElement).value.trim(); g.net.setWorld('free/mercy/code', v || null); g.localLog(v ? '> Lift code saved. Only the Echoes player should ever learn it.' : '> Lift code cleared.'); });
     el.querySelector('.ma')?.addEventListener('click', () => { g.net.setWorld('free/mercy/active', !g.world.free?.mercy?.active); setTimeout(() => refreshOpen(g), 100); });
     el.querySelector('.sm')?.addEventListener('click', () => g.erebus.systemMap());
+    el.querySelectorAll('[data-rv]').forEach((x) => x.addEventListener('click', () => { const u = (x as HTMLElement).dataset.rv!; g.dmSend(u, { kind: 'revive' }); g.net.setWorld(`free/bodies/${u}`, null); g.net.log('> The DM brings someone back.'); setTimeout(() => refreshOpen(g), 150); }));
     el.querySelector('.fm')!.addEventListener('click', () => g.free()
       ? confirm(g, 'FREE MODE OFF', 'Back to the prison of session 0? Inmates stay where they are; the prison resets when you press RESET WORLD.', () => { g.net.setWorld('mode', null); g.net.log('> The DM closes free mode.'); })
       : confirm(g, 'FREE MODE ON', 'Start free mode on Erebus? Session 0 is archived (the last jump stays), the prison world is cleared and every inmate wakes up aboard the MLR-7. They can then play without you.', () => g.startFreeMode()));
