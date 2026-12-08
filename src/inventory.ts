@@ -25,7 +25,7 @@ export function weight(inv: Inv) {
   const all = [...inv.pockets, ...inv.pack, ...Object.values(inv.slots).filter(Boolean) as ItemInst[]];
   return all.reduce((s, it) => s + ITEMS[it.id].kg * (it.qty ?? 1), 0);
 }
-export function carryMax(sheet: Sheet, inv: Inv) { const b = inv.slots.back && ITEMS[inv.slots.back.id].bag; return sheet.carry + (b ? b.kg : 0); }
+export function carryMax(sheet: Sheet, inv: Inv) { const b = inv.slots.back && ITEMS[inv.slots.back.id].bag; return sheet.carry + (b ? b.kg : 0) + (inv.slots.armor?.mods?.includes('pockets') ? 5 : 0); }
 export function findItem(inv: Inv, pred: (it: ItemInst) => boolean) {
   for (const it of [...inv.pockets, ...inv.pack, ...Object.values(inv.slots) as ItemInst[]]) if (it && pred(it)) return it;
   return undefined;
@@ -39,10 +39,12 @@ export function activeWeapon(inv: Inv): ItemInst | null { return inv.slots.prima
 export function attackBonus(sheet: Sheet, wpn: ItemInst | null) {
   const w = wpn ? ITEMS[wpn.id].weapon! : { skill: 'MELEE' as const };
   const attr = w.skill === 'FIREARMS' ? 'AGI' : 'FUE';
-  return bon(sheet.attrs[attr]) + (sheet.skills[w.skill] || 0) + ((w as { acc?: number }).acc || 0) - (wpn ? 0 : 1);
+  return bon(sheet.attrs[attr]) + (sheet.skills[w.skill] || 0) + ((w as { acc?: number }).acc || 0) - (wpn ? 0 : 1) + (wpn?.mods?.includes('sight') ? 1 : 0);
 }
 export const hitChance = (atk: number, def: number) => Math.max(0.05, Math.min(0.95, (21 - (def - atk)) / 20));
-export function armorDR(inv: Inv, zone: Zone) { const a = inv.slots.armor && ITEMS[inv.slots.armor.id].armor; return a && a.zones.includes(zone) ? a.dr : 0; }
+export function armorDR(inv: Inv, zone: Zone) { const ar = inv.slots.armor; const a = ar && ITEMS[ar.id].armor; return a && a.zones.includes(zone) ? a.dr + (ar!.mods?.includes('plate') ? 1 : 0) : 0; }
+/** cargador: el ampliado da la mitad más */
+export function magOf(it: ItemInst) { const m = ITEMS[it.id].weapon?.mag || 0; return it.mods?.includes('extmag') ? Math.ceil(m * 1.5) : m; }
 
 // =================================================================== interfaz
 type Loc = { kind: 'pockets' | 'pack' | 'cont'; } | { kind: 'slot'; slot: SlotId };

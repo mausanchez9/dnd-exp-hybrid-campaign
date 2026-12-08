@@ -241,6 +241,7 @@ export interface TerminalDef { id: string; label: string; rect: number[] }
 export function useTerminal(g: Game, id: string) {
   if (id === 'lockdown') return securityConsole(g);
   if (id.startsWith('st_')) return g.ship.stationTerminal(id.slice(3) as any);
+  if (id.startsWith('ws_')) return g.home.station(id.slice(3));
   if (id === 'fusebox') {
     if (g.flag('fuse_done')) return g.localLog('> The fuse box is already rewired.');
     const ok = g.skillRoll('ENGINEERING', 12, 'rewires the fuse box');

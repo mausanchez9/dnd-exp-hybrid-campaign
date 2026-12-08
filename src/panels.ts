@@ -11,8 +11,9 @@ const layer = () => document.getElementById('panels')!;
 let current: { el: HTMLElement; refresh?: () => void } | null = null;
 export function closeAll() { if (current) { current.el.remove(); current = null; } }
 export function refreshOpen(_g: Game) { current?.refresh?.(); }
+export function isOpen(title: string) { return !!current && current.el.querySelector('.plate')?.textContent?.startsWith(title) === true; }
 
-function panel(title: string, w: number, h: number, body: string, refresh?: (el: HTMLElement) => void) {
+export function panel(title: string, w: number, h: number, body: string, refresh?: (el: HTMLElement) => void) {
   closeAll();
   const el = document.createElement('div'); el.className = 'hw'; el.style.width = w + 'px'; el.style.minHeight = h + 'px';
   el.style.left = (640 - w) / 2 + 'px'; el.style.top = Math.max(8, (310 - h) / 2) + 'px';
@@ -20,7 +21,7 @@ function panel(title: string, w: number, h: number, body: string, refresh?: (el:
   el.querySelector('.x')!.addEventListener('click', closeAll);
   layer().appendChild(el); current = { el, refresh: refresh ? () => refresh(el) : undefined }; refresh?.(el); return el;
 }
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 export function message(_g: Game, title: string, text: string) {
   panel(title, 300, 120, `<p class="pre">${esc(text)}</p><div class="row"><button class="key ok">OK</button></div>`).querySelector('.ok')!.addEventListener('click', closeAll);

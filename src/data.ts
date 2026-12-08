@@ -127,12 +127,24 @@ export const ITEMS: Record<string, ItemDef> = {
   chip: { id: 'chip', name: 'DATA DRIVE', w: 1, h: 1, icon: 'icon_chip', kg: 0.1, type: 'misc', desc: 'Encrypted files. Someone wanted these buried.' },
   patch: { id: 'patch', name: 'CREW PATCH', w: 1, h: 1, icon: 'icon_patch', kg: 0.01, type: 'misc', desc: 'Insignia of a pirate crew nobody remembers.' },
   // salvamento y piezas de nave
-  scrap: { id: 'scrap', name: 'SCRAP METAL', w: 2, h: 1, icon: 'icon_scrap', kg: 0.5, type: 'misc', stack: 10, desc: 'Raw material for repairs.' },
+  scrap: { id: 'scrap', name: 'SCRAP METAL', w: 2, h: 1, icon: 'icon_scrap', kg: 0.5, type: 'misc', stack: 10, desc: 'Metal, plates and bolts. Crafting material.' },
   wire: { id: 'wire', name: 'COPPER WIRE', w: 1, h: 1, icon: 'icon_wire', kg: 0.2, type: 'misc', stack: 5, desc: 'Raw material for electronics.' },
-  circuit: { id: 'circuit', name: 'CIRCUIT BOARD', w: 1, h: 1, icon: 'icon_circuit', kg: 0.1, type: 'misc', stack: 5, desc: 'Salvaged electronics.' },
+  circuit: { id: 'circuit', name: 'ELECTRONICS', w: 1, h: 1, icon: 'icon_circuit', kg: 0.1, type: 'misc', stack: 10, desc: 'Boards, chips and wire. Crafting material.' },
   fuelrod: { id: 'fuelrod', name: 'FUEL ROD', w: 1, h: 2, icon: 'icon_fuelrod', kg: 2.0, type: 'misc', desc: 'Reactor fuel. Keep it away from your lap.' },
   capacitor: { id: 'capacitor', name: 'SHIELD CAPACITOR', w: 1, h: 2, icon: 'icon_capacitor', kg: 1.5, type: 'misc', desc: 'Ship part. +2 to max shields once installed.' },
   hullpatch: { id: 'hullpatch', name: 'HULL PATCH KIT', w: 2, h: 1, icon: 'icon_hullpatch', kg: 2.5, type: 'misc', desc: 'Restores 1d6 hull with an Engineering 13 check.' },
+  // ---------------------------------------------------------------- modo libre (Erebus): materiales, crafteo, encargos
+  chems: { id: 'chems', name: 'CHEMICALS', w: 1, h: 1, icon: 'icon_chems', kg: 0.3, type: 'misc', stack: 10, desc: 'Reagents and solvents. Crafting material.' },
+  filament: { id: 'filament', name: 'PRINT FILAMENT', w: 1, h: 1, icon: 'icon_filament', kg: 0.2, type: 'misc', stack: 10, desc: 'Polymer for the 3D printer. Crafting material.' },
+  cloth: { id: 'cloth', name: 'CLOTH & INSULATION', w: 1, h: 1, icon: 'icon_cloth', kg: 0.2, type: 'misc', stack: 10, desc: 'Fabric and thermal batting. Crafting material.' },
+  blueprint: { id: 'blueprint', name: 'BLUEPRINT', w: 2, h: 1, icon: 'icon_blueprint', kg: 0.05, type: 'misc', desc: 'Use it to teach the crew a new recipe.' },
+  scrip: { id: 'scrip', name: 'TEC SCRIP', w: 1, h: 1, icon: 'icon_scrip', kg: 0.0, type: 'misc', stack: 999, desc: 'Company vouchers. Only the TEC vending machine takes them.' },
+  lockpick: { id: 'lockpick', name: 'LOCKPICK', w: 2, h: 1, icon: 'icon_lockpick', kg: 0.05, type: 'tool', desc: '+2 to open mechanical locks.' },
+  nailgun: { id: 'nailgun', name: 'NAIL GUN', w: 3, h: 2, icon: 'icon_nailgun', kg: 2.0, type: 'weapon', desc: 'Printed construction tool. Cheap and loud.',
+    weapon: { acc: 0, dmg: '1d6', ap: 3, range: 6, mag: 10, ammo: 'nails', skill: 'FIREARMS' } },
+  nails: { id: 'nails', name: 'NAIL STRIP', w: 1, h: 1, icon: 'icon_Prop_Ammo_Small', kg: 0.05, type: 'ammo', stack: 30, desc: 'Nail gun ammunition.' },
+  thermwrap: { id: 'thermwrap', name: 'THERMAL WRAP', w: 1, h: 1, icon: 'icon_bandage', kg: 0.1, type: 'med', heal: '1', uses: 1, desc: 'Warms you up outside. Heals 1.' },
+  powercell: { id: 'powercell', name: 'SHIP POWER CELL', w: 1, h: 2, icon: 'icon_capacitor', kg: 2.5, type: 'misc', desc: 'Install it in the lower deck to power the workstations.' },
   shard: { id: 'shard', name: 'STRANGE SHARD', w: 1, h: 1, icon: 'icon_shard', kg: 0.2, type: 'misc', desc: 'Violet crystal, warm to the touch.' },
 };
 
@@ -150,7 +162,9 @@ export const ZONES: { id: Zone; name: string; mod: number }[] = [
   { id: 'head', name: 'HEAD', mod: -6 }, { id: 'torso', name: 'TORSO', mod: -1 }, { id: 'larm', name: 'L ARM', mod: -3 },
   { id: 'rarm', name: 'R ARM', mod: -3 }, { id: 'lleg', name: 'L LEG', mod: -2 }, { id: 'rleg', name: 'R LEG', mod: -2 }];
 
-export interface ItemInst { uid: string; id: string; x: number; y: number; rot: boolean; qty?: number; ammo?: number; uses?: number }
+export interface ItemInst { uid: string; id: string; x: number; y: number; rot: boolean; qty?: number; ammo?: number; uses?: number;
+  /** mejoras instaladas en el banco (mira, cargador, silenciador, placa, forro, tanque, bolsillos) */ mods?: string[];
+  /** plano: receta que enseña */ bp?: string }
 export const mkItem = (id: string, extra: Partial<ItemInst> = {}): ItemInst => {
   const d = ITEMS[id];
   return { uid: Math.random().toString(36).slice(2, 10), id, x: -1, y: -1, rot: false,
@@ -180,11 +194,16 @@ export const LOOT: Record<string, [string, Partial<ItemInst>?][]> = {
   seclocker: [['key_control'], ['emp'], ['cuffs'], ['ammo9', { qty: 12 }]],
   yard: [['water'], ['o2'], ['bandage']],
   guard_t: [['longrifle', { ammo: 5 }], ['ammo_lr'], ['key_hangar']],
+  // modo libre: la cubierta inferior de la MLR-7 empieza con repuestos para los primeros encargos
+  shipstart: [['scrap', { qty: 6 }], ['circuit', { qty: 3 }], ['chems', { qty: 4 }], ['filament', { qty: 4 }], ['cloth', { qty: 3 }]],
+  empty: [],
+  shipcargo_free: [['powercell'], ['ration'], ['water']],
 };
 
 export interface EnemyDef { name: string; short: string; wpn: string; hp: number; def: number; atk: number; weapon: WeaponDef; ap: number; ini: number; sprite: string; loot: string; flying?: boolean;
   /** telegraph: marca una zona roja en su turno y dispara ahí en el siguiente (lo mueve siempre la IA). talk: se le puede convencer de rendirse */
-  telegraph?: boolean; talk?: boolean }
+  telegraph?: boolean; talk?: boolean;
+  /** holograma del simulador: no deja botín y el daño que hace no es real */ holo?: boolean }
 // Escena 1 es la introducción: enemigos de nivel novato. Simulado (Monte Carlo, reglas del juego, reclusos a puño limpio):
 // 5 reclusos ganan ~100% y muere alguien ~2% de las veces; 4 reclusos ~6%; 3 reclusos ~22%.
 export const ENEMIES: Record<string, EnemyDef> = {
@@ -197,6 +216,13 @@ export const ENEMIES: Record<string, EnemyDef> = {
   drone: { name: 'SECURITY DRONE', short: 'DRONE', wpn: 'TASER', hp: 6, def: 12, atk: 1, ap: 6, ini: 3, sprite: 'drone', loot: 'drone', flying: true, telegraph: true,
     weapon: { dmg: '1d4', ap: 3, range: 4, mag: 0, skill: 'FIREARMS', stun: 18 } },
   brann: { name: 'SGT. BRANN', short: 'SGT. BRANN', wpn: 'RIFLE', hp: 14, def: 12, atk: 3, ap: 6, ini: 2, sprite: 'brann', loot: 'brann',
+    weapon: { dmg: '1d6', ap: 4, range: 14, mag: 20, skill: 'FIREARMS', two: true } },
+  // simulador de la MLR-7 (modo libre)
+  holo_guard: { name: 'HOLO-GUARD', short: 'HOLO', wpn: 'PISTOL', hp: 10, def: 11, atk: 1, ap: 5, ini: 1, sprite: 'guard', loot: 'empty', holo: true,
+    weapon: { dmg: '1d6', ap: 4, range: 8, mag: 6, skill: 'FIREARMS' } },
+  holo_drone: { name: 'HOLO-DRONE', short: 'HOLO', wpn: 'TASER', hp: 6, def: 12, atk: 1, ap: 6, ini: 3, sprite: 'drone', loot: 'empty', flying: true, telegraph: true, holo: true,
+    weapon: { dmg: '1d4', ap: 3, range: 4, mag: 0, skill: 'FIREARMS', stun: 18 } },
+  holo_brann: { name: 'HOLO-SERGEANT', short: 'HOLO SGT', wpn: 'RIFLE', hp: 14, def: 12, atk: 3, ap: 6, ini: 2, sprite: 'brann', loot: 'empty', holo: true,
     weapon: { dmg: '1d6', ap: 4, range: 14, mag: 20, skill: 'FIREARMS', two: true } },
 };
 

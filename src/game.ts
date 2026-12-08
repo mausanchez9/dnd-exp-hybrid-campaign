@@ -4,24 +4,25 @@ import { Board, loadMap, loadSprite, Actor, type MapData } from './board';
 import { type Hex, key, hexDist, facing } from './hex';
 import type { Net, PlayerState, World, EnemyState, CombatState, LogEntry, DmgEvent, DmCmd } from './net';
 import { BG_ITEMS, bgKey, ITEMS, LOOT, ENEMIES, FISTS, ZONES, LOOKS, enemyTag, mkItem, rollDice, bon, type Sheet, type ItemInst, type Zone } from './data';
-import { type Inv, createInvUI, type InvUI, activeWeapon, attackBonus, hitChance, armorDR, findItem, removeItem, carryMax, weight, autoPlace, packSize, fits } from './inventory';
+import { type Inv, createInvUI, type InvUI, magOf, activeWeapon, attackBonus, hitChance, armorDR, findItem, removeItem, carryMax, weight, autoPlace, packSize, fits } from './inventory';
 import { Hud } from './hudui';
 import * as UI from './panels';
 import { Trading } from './trade';
 import { Ship } from './ship';
 import * as NPC from './npc';
 import { Atmos } from './atmos';
+import { Home } from './home';
 import { sfx, ambient } from './sfx';
 
 const W = 640, SCENE_H = 310;
 type SpriteSet = Awaited<ReturnType<typeof loadSprite>>;
-interface Save { bgItems?: string; look?: string; sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }; map: string; q?: number; r?: number; aboard?: boolean }
+interface Save { bgItems?: string; look?: string; sheet: Sheet; inv: Inv; body: { hp: number; maxhp: number; zones: Partial<Record<Zone, number>>; bleed: number; dead: boolean; stun?: boolean }; map: string; q?: number; r?: number; aboard?: boolean; restAt?: number }
 
 export class Game {
-  app!: Application; board?: Board; hud = new Hud(); inv!: InvUI; trading!: Trading; ship!: Ship;
+  app!: Application; board?: Board; hud = new Hud(); inv!: InvUI; trading!: Trading; ship!: Ship; home!: Home;
   sprites: Record<string, SpriteSet> = {};
   me!: PlayerState; save!: Save; players: Record<string, PlayerState> = {}; world: World;
-  hover?: Hex; preview: Hex[] = []; tracer = new Graphics(); loading = false; lastDice = 0; lastFx = 0; aiBusy = false;
+  hover?: Hex; preview: Hex[] = []; tracer = new Graphics(); loading = false; lastDice = 0; lastFx = 0; aiBusy = false; lastRoll = 0;
   throwing: ItemInst | null = null; private wasFight = false; pending: (() => void) | null = null; private lastTurnKey = ''; private teamKey = ''; private seenDmg = new Set<string>();
   fogDM = false; secret = false; logs: LogEntry[] = []; private journalMap = ''; private freeShown = false; private lastMode: string | null | undefined;
   /** DM: unidad enemiga seleccionada ('e:guard1'); clic derecho la mueve o ataca con ella */
@@ -36,7 +37,7 @@ export class Game {
   /** modo libre en Erebus (entre la sesión 0 y la 1): sin DM, cada uno entra cuando quiere */
   free() { return this.world.mode === 'free'; }
   /** mapas del modo libre (se suman la superficie de Erebus y sus edificios en la fase 3) */
-  static FREE_MAPS = ['mlr7'];
+  static FREE_MAPS = ['mlr7', 'mlr7d'];
   /** registro para el DM: qué hace cada jugador (el DM no se anota a sí mismo) */
   journal(text: string) { if (!this.dm) this.net.journal({ name: this.sheet.name, map: this.board?.data.id || this.save.map, text }); }
   /** catálogo de objetos (pruebas y herramientas) */
@@ -82,10 +83,10 @@ export class Game {
     await new Promise<void>((res) => { let done = false; const fin = () => { if (!done) { done = true; res(); } };
       this.net.onWorld((w) => { this.onWorld(w); fin(); }); setTimeout(fin, 5000); });
     this.net.onPlayers((p) => this.onPlayers(p));
-    if (!this.dm && this.free() && !Game.FREE_MAPS.includes(this.save.map)) { this.save.map = 'mlr7'; this.save.q = undefined; this.save.r = undefined; this.save.aboard = false; this.persist(); }
+    if (!this.dm && this.free() && !Game.FREE_MAPS.includes(this.save.map)) { this.save.map = 'mlr7d'; this.save.q = undefined; this.save.r = undefined; this.save.aboard = false; this.persist(); }
     await this.enterMap(this.save.map, this.save.q !== undefined ? [this.save.q, this.save.r!] : undefined);
     this.net.log(`> ${this.sheet.name}${this.dm ? ' [DM]' : ''} connected.`);
-    this.trading = new Trading(this); this.ship = new Ship(this);
+    this.trading = new Trading(this); this.ship = new Ship(this); this.home = new Home(this);
     document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.key, #hotspots div, .task, .unit, .zonebtn, .skill, .it.act, .st .key')) sfx('click'); }, true);
     this.bindInput(); this.bindButtons(); if (this.dm) UI.roster(this);
     this.ship.restore(); this.grantBackground();
@@ -134,7 +135,7 @@ export class Game {
     this.refreshFog(); b.centerOn(h.x, h.y, false);
     ambient(id, !!this.combatIn(id), this.world.ship?.phase === 'chase' && id === 'mlr7');
     if (this.journalMap !== id) { this.journalMap = id; this.journal(`entered ${data.name.replace(/\s*\/\/\s*/, ' · ')}`); }
-    if (this.free() && id === 'mlr7' && !this.dm && !this.freeShown) { this.freeShown = true; setTimeout(() => UI.banner('ORBIT · EREBUS', 'Free time. Explore, scavenge and learn the ship at your own pace.', 'cyan', 6000), 900); }
+    if (this.free() && id === 'mlr7d' && !this.dm && !this.freeShown) { this.freeShown = true; setTimeout(() => UI.banner('ORBIT · EREBUS', 'Free time. Explore, scavenge and learn the ship at your own pace.', 'cyan', 6000), 900); }
     if (!this.dm) { let seen = false; try { seen = !!localStorage.getItem('nox-tips'); localStorage.setItem('nox-tips', '1'); } catch { /* */ }
       if (!seen) setTimeout(() => UI.banner('HOW TO PLAY', 'Click the floor to walk · click doors, boxes and people to use them · I inventory · MAP to see where everyone is', 'cyan', 9000), 2500); }
     if (id === 'blockc' && !this.dm && !findItem(this.save.inv, (it) => !!ITEMS[it.id]?.weapon)) setTimeout(() => this.localLog('> You are unarmed. Something is hidden under your mattress: click your BUNK.'), 1500);
@@ -252,7 +253,7 @@ export class Game {
   onWorld(w: World) {
     this.world = w; const b = this.board; if (!b || this.loading) return;
     if (this.lastMode !== undefined && (w.mode || null) !== this.lastMode && w.mode === 'free' && !this.dm && !Game.FREE_MAPS.includes(b.data.id)) {
-      this.lastMode = w.mode; this.save.aboard = false; this.persist(); this.enterMap('mlr7'); return;
+      this.lastMode = w.mode; this.save.aboard = false; this.persist(); this.enterMap('mlr7d'); return;
     }
     this.lastMode = w.mode || null;
     // sonidos: puertas que cambian y el combate que empieza en mi mapa
@@ -298,6 +299,7 @@ export class Game {
       if (a.hex !== h && !a.moving) { const p = b.map.path(a.hex, h); if (p.length > 1 && p.length < 40) a.walk(p); else { a.hex = h; a.place(h.x, h.y); } }
       if (!a.moving) a.dir = e.dir;
       a.setDead(!!e.dead, a.animT === 0);
+      if (d.holo) { a.view.tint = 0x7fffee; a.view.alpha = e.dead ? 0 : 0.72; }
     }
     for (const id of [...b.actors.keys()]) if (id.startsWith('e:') && !this.world.enemies?.[id.slice(2)]) this.removeActor(id);
     if (this.sel && !b.actors.has(this.sel)) this.sel = undefined;
@@ -526,7 +528,7 @@ export class Game {
     const ci = b.rectAt(h.wx, h.wy, b.data.containers.map((c) => c.rect), 0.7);
     if (ci >= 0) { const cdef = b.data.containers[ci];
       if (cdef.needsDoor && !b.doorOpen[cdef.needsDoor] && !this.dm) return this.localLog(`> Behind the ${b.data.doors[cdef.needsDoor]?.label || 'door'}. Open it first.`);
-      return this.interactWhenAdjacent(h, cdef.rect, () => this.openContainer(cdef.id, cdef.label, LOOT[cdef.loot])); }
+      return this.interactWhenAdjacent(h, cdef.rect, () => this.openContainer(cdef.id, cdef.label, LOOT[cdef.loot === 'shipcargo' && this.free() ? 'shipcargo_free' : cdef.loot])); }
     // abordar la nave
     if (b.data.board && b.rectAt(h.wx, h.wy, [b.data.board.rect], 0.4) >= 0) return this.interactWhenAdjacent(h, b.data.board.rect, () => this.ship.boardClicked());
     if (h.b) return;
@@ -616,9 +618,9 @@ export class Game {
     if (!this.dm) return; const w = this.world;
     this.net.setWorld('archive/s0', { t: Date.now(), outcome: w.outcome ?? null, flags: w.flags ?? null, npcs: w.npcs ?? null });
     for (const k of ['doors', 'containers', 'enemies']) this.net.setWorld(k, {});
-    for (const k of ['combats', 'combatEnd', 'spawned', 'unlocked', 'dmg', 'fx', 'challenge', 'ship', 'trades', 'marks', 'sealed', 'flags', 'npcs', 'talk', 'dmcmd', 'whisper']) this.net.setWorld(k, null);
+    for (const k of ['free', 'combats', 'combatEnd', 'spawned', 'unlocked', 'dmg', 'fx', 'challenge', 'ship', 'trades', 'marks', 'sealed', 'flags', 'npcs', 'talk', 'dmcmd', 'whisper']) this.net.setWorld(k, null);
     this.net.setWorld('mode', 'free'); this.net.log('> FREE MODE: the MLR-7 holds orbit over Erebus.');
-    setTimeout(() => this.enterMap('mlr7'), 300);
+    setTimeout(() => this.enterMap('mlr7d'), 300);
   }
   /** DM: saltar a cualquier tablero sin pasar por las puertas */
   dmGoto(map: string) {
@@ -655,6 +657,7 @@ export class Game {
     const d = ITEMS[it.id]; const body = this.save.body; if (body.dead) return;
     if (!findItem(this.save.inv, (x) => x.uid === it.uid)) return;   // no se usa lo que está en un contenedor (duplicaba objetos)
     if ((d.weapon || d.type === 'armor' || d.type === 'bag') && this.combat() && !this.spendAP(2)) return;
+    if (it.id === 'blueprint') return this.home.learn(it);
     if (d.type === 'med') {
       if (this.combat() && !this.spendAP(quick ? 2 : 4)) return;
       const heal = rollDice(d.heal || '0').total; body.hp = Math.min(body.maxhp, body.hp + heal);
@@ -682,11 +685,11 @@ export class Game {
     }
   }
   reload() {
-    const w = activeWeapon(this.save.inv); if (!w) return; const d = ITEMS[w.id].weapon!; if (!d.mag || !d.ammo) return;
-    if ((w.ammo ?? 0) >= d.mag) return this.localLog('> Already loaded.');
+    const w = activeWeapon(this.save.inv); if (!w) return; const d = ITEMS[w.id].weapon!; if (!d.mag || !d.ammo) return; const mag = magOf(w);
+    if ((w.ammo ?? 0) >= mag) return this.localLog('> Already loaded.');
     const box = findItem(this.save.inv, (it) => it.id === d.ammo && (it.qty || 0) > 0); if (!box) return this.localLog(`> No ${ITEMS[d.ammo].name}.`);
     if (this.combat() && !this.spendAP(2)) return;
-    const need = d.mag - (w.ammo ?? 0); const take = Math.min(need, box.qty || 0); w.ammo = (w.ammo ?? 0) + take; box.qty! -= take;
+    const need = mag - (w.ammo ?? 0); const take = Math.min(need, box.qty || 0); w.ammo = (w.ammo ?? 0) + take; box.qty! -= take;
     if (!box.qty) removeItem(this.save.inv, box.uid);
     this.net.log(`> ${this.sheet.name} reloads the ${ITEMS[w.id].name}.`); this.persist(); this.updateHud(); this.inv.refresh();
   }
@@ -1163,7 +1166,7 @@ export class Game {
 
   skillRoll(skill: string, dc: number | null, what: string, secret = false, extra = 0) {
     const sk = (UI.SKILL_ATTR as any)[skill]; const mod = bon(this.sheet.attrs[sk as keyof Sheet['attrs']]) + (this.sheet.skills[skill] || 0) + extra + this.takeBoost();
-    const d = rollDice('1d20').total; const ok = dc === null ? null : d === 20 || (d !== 1 && d + mod >= dc);
+    const d = rollDice('1d20').total; this.lastRoll = d; const ok = dc === null ? null : d === 20 || (d !== 1 && d + mod >= dc);
     this.net.log({ text: `> ${this.sheet.name} ${what}: d20 ${d} +${mod} = ${d + mod}${dc !== null ? ` vs ${dc} → ${ok ? 'SUCCESS' : 'FAIL'}` : ''}`, secret,
       dice: { d, mod, vs: dc ?? undefined, who: this.sheet.name, crit: d === 20 ? 'crit' : d === 1 ? 'fumble' : ok === false ? 'miss' : 'hit' } });
     return ok;

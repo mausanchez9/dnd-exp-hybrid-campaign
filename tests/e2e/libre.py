@@ -16,7 +16,7 @@ async def main():
         check(await a.evaluate("() => window.nox.board.data.id")=='blockc', 'antes del modo libre, OKAFOR está en la prisión')
         # el DM enciende el modo libre desde su consola
         await dm.evaluate("() => window.nox.startFreeMode()")
-        await a.wait_for_function("() => window.nox.board.data.id==='mlr7' && !window.nox.loading", timeout=30000); await a.wait_for_timeout(1500)
+        await a.wait_for_function("() => window.nox.board.data.id==='mlr7d' && !window.nox.loading", timeout=30000); await a.wait_for_timeout(1500)
         check(True, 'al encender el modo libre, OKAFOR despierta en la MLR-7')
         ban=await a.evaluate("() => document.querySelector('.banner')?.innerText || ''")
         check('EREBUS' in ban, f'aparece el aviso de órbita sobre Erebus ({ban[:40]!r})')
@@ -25,12 +25,13 @@ async def main():
         check(w[0]=='free' and w[1]=='Unknown signal' and w[2]=='Unknown signal', f'la sesión 0 queda archivada y el último salto se conserva ({w})')
         # alguien que entra después también aparece en la nave
         bb=await login(ctx,'VEGA',False,errs)
-        check(await bb.evaluate("() => window.nox.board.data.id")=='mlr7', 'quien entra con el modo libre encendido aparece en la MLR-7')
+        check(await bb.evaluate("() => window.nox.board.data.id")=='mlr7d', 'quien entra con el modo libre encendido aparece en la MLR-7')
         # la esclusa no lleva a la prisión
+        await a.evaluate("() => window.nox.enterMap('mlr7')"); await a.wait_for_function("() => window.nox.board.data.id==='mlr7' && !window.nox.loading", timeout=30000)
         ex=await a.evaluate("() => window.nox.board.data.exits.map(e=>e.to)")
         if ex:
-            await a.evaluate("""() => { const g=window.nox, b=g.board, ex=b.data.exits[0]; g.net.setWorld('doors/mlr7/'+ex.door, {open:true}); }"""); await a.wait_for_timeout(400)
-            await a.evaluate("""() => { const g=window.nox, ex=g.board.data.exits[0]; g.teleportNear(ex.at[0], ex.at[1]); }"""); await a.wait_for_timeout(1500)
+            await a.evaluate("""() => { const g=window.nox, b=g.board, ex=b.data.exits.find(e=>e.to==='hangar'); g.net.setWorld('doors/mlr7/'+ex.door, {open:true}); }"""); await a.wait_for_timeout(400)
+            await a.evaluate("""() => { const g=window.nox, ex=g.board.data.exits.find(e=>e.to==='hangar'); g.teleportNear(ex.at[0], ex.at[1]); }"""); await a.wait_for_timeout(1500)
             check(await a.evaluate("() => window.nox.board.data.id")=='mlr7', f'la esclusa no lleva a la prisión en el modo libre (salidas: {ex})')
         # registro del DM
         await a.wait_for_timeout(500)

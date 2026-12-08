@@ -53,6 +53,8 @@ export interface World {
   talk?: { npc: string; text: string; t: number; map?: string } | null;
   /** 'free' = modo libre en Erebus (entre la sesión 0 y la 1); sin valor = la prisión de la sesión 0 */
   mode?: 'free' | null;
+  /** modo libre: energía, recetas aprendidas, fabricaciones, encargos, simulador, mejoras de la nave */
+  free?: any;
   /** lo que quedó de la sesión 0 al pasar al modo libre */
   archive?: Record<string, unknown>;
   /** jugador de los Ecos: resonancia (solo la ve él) y alertas camufladas del DM */
