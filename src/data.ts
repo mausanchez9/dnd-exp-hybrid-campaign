@@ -213,6 +213,11 @@ export const LOOT: Record<string, [string, Partial<ItemInst>?][]> = {
   nursery: [['photo'], ['cloth', { qty: 1 }], ['blueprint', { bp: 'silencer' }]],
   md_patrol: [['circuit', { qty: 1 }], ['scrap', { qty: 1 }]], md_welder: [['circuit', { qty: 1 }], ['scrap', { qty: 2 }], ['cell', { qty: 6 }]],
   md_lifter: [['circuit', { qty: 2 }], ['scrap', { qty: 3 }]],
+  // la mina
+  orecart: [['scrap', { qty: 3 }], ['shard']], mineshack: [['pick'], ['o2'], ['ration'], ['scrip', { qty: 10 }]],
+  deepcache: [['arc', { ammo: 4 }], ['cell', { qty: 12 }], ['biogel'], ['blueprint', { bp: 'liner' }]],
+  depotcrates: [['grenade'], ['grenade'], ['emp'], ['chems', { qty: 3 }]], depotshelf: [['toolkit'], ['circuit', { qty: 3 }], ['filament', { qty: 3 }]],
+  md_boss: [['circuit', { qty: 4 }], ['scrap', { qty: 5 }], ['capacitor']],
 };
 
 export interface EnemyDef { name: string; short: string; wpn: string; hp: number; def: number; atk: number; weapon: WeaponDef; ap: number; ini: number; sprite: string; loot: string; flying?: boolean;
@@ -240,6 +245,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     weapon: { dmg: '1d8', ap: 3, range: 1, mag: 0, skill: 'MELEE' } },
   md_lifter: { name: 'CARGO LIFTER', short: 'LIFTER', wpn: 'CLAMPS', hp: 18, def: 10, atk: 2, ap: 4, ini: 0, sprite: 'drone', loot: 'md_lifter', flying: true, tint: 0xffd25a, scale: 1.35,
     weapon: { dmg: '1d10', ap: 4, range: 1, mag: 0, skill: 'MELEE' } },
+  md_boss: { name: 'DRILL RIG', short: 'RIG', wpn: 'ROCK DRILL', hp: 40, def: 12, atk: 3, ap: 6, ini: 1, sprite: 'drone', loot: 'md_boss', flying: true, tint: 0xff6a4a, scale: 1.9,
+    weapon: { dmg: '2d6', ap: 4, range: 2, mag: 0, skill: 'MELEE' } },
   // simulador de la MLR-7 (modo libre)
   holo_guard: { name: 'HOLO-GUARD', short: 'HOLO', wpn: 'PISTOL', hp: 10, def: 11, atk: 1, ap: 5, ini: 1, sprite: 'guard', loot: 'empty', holo: true,
     weapon: { dmg: '1d6', ap: 4, range: 8, mag: 6, skill: 'FIREARMS' } },

@@ -25,6 +25,12 @@ export const LORE: Record<string, LoreTerm> = {
     { title: 'FROM: CONCESSION OFFICE · WITHDRAWAL', approved: false, text: 'Human personnel are to be withdrawn from Shackleton Row.\nAutomated production continues under protocol.\nUnits will treat remaining personnel as unauthorized. Effective immediately.' },
     { title: 'PERSONAL · FOR WHOEVER', approved: false, text: 'If you\'re reading this, you\'re not TEC.\nTake what\'s in the safe. The units won\'t stop. They don\'t know how.\nStay out of 9.' },
   ] },
+  mine: { title: 'DRILL TELEMETRY · SHAFT 2', entries: [
+    { title: 'OUTPUT · WEEK 31', approved: false, text: 'Levels 1-8: 412 t volatiles. Level 9: 0 t (sealed).\nUnit uptime 99.7%. Human uptime 61%. Efficiency notice issued.' },
+    { title: 'OUTPUT · WEEK 34', approved: false, text: 'Levels 1-8: 380 t. Level 9: 96 t.\nNOTE: no units or personnel assigned to level 9.\nNOTE: output logged anyway.' },
+    { title: 'SENSOR FAULT', approved: false, text: 'Depth clock on level 9 reports a different time than the surface clock.\nDifference grows by four seconds every shift.\nTicket closed by Concession Office: "do not investigate".' },
+    { title: 'RIG 01 · DIRECTIVE', approved: false, text: 'DRILL RIG 01 reassigned to depot security.\nTreat all non-company bodies as debris.' },
+  ] },
   clinic: { title: 'NURSERY LOG', entries: [
     { title: 'ATTENDANCE', approved: false, text: 'Fourteen children present. Ama has a cough.\nLittle Teo drew the ring again. It\'s all he draws now.' },
     { title: 'HEALTH NOTE', approved: false, text: 'Three of them woke up crying last night. Same dream:\n"somebody counting in the dark."\nProbably the drones at the door. I\'ve asked them to count quieter.' },

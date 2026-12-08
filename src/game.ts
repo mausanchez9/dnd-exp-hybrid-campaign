@@ -38,7 +38,7 @@ export class Game {
   /** modo libre en Erebus (entre la sesión 0 y la 1): sin DM, cada uno entra cuando quiere */
   free() { return this.world.mode === 'free'; }
   /** mapas del modo libre (se suman la superficie de Erebus y sus edificios en la fase 3) */
-  static FREE_MAPS = ['mlr7', 'mlr7d', 'erebus_town', 'er_dorm', 'er_cantina', 'er_foreman', 'er_clinic'];
+  static FREE_MAPS = ['mlr7', 'mlr7d', 'erebus_town', 'er_dorm', 'er_cantina', 'er_foreman', 'er_clinic', 'erebus_mine', 'er_mine_in', 'er_depot'];
   /** registro para el DM: qué hace cada jugador (el DM no se anota a sí mismo) */
   journal(text: string) { if (!this.dm) this.net.journal({ name: this.sheet.name, map: this.board?.data.id || this.save.map, text }); }
   /** catálogo de objetos (pruebas y herramientas) */
@@ -605,6 +605,7 @@ export class Game {
     if (!open && d.locked && !this.unlocked(id) && !this.dm) {
       if (this.dm) return this.setDoor(id, true, `> DM unlocks ${d.label || 'the door'}.`);
       if (d.locked === 'dm') return this.localLog(`> ${d.label || 'Door'} is locked from the control room.`);
+      if (d.locked === 'never') { sfx('locked'); return this.localLog(`> ${d.label || 'Door'}. Welded shut. Something hums behind it.`); }
       const card = findItem(this.save.inv, (it) => it.id === d.locked);
       if (card) return this.setDoor(id, true, `> ${this.sheet.name} swipes the ${ITEMS[card.id].name}.`);
       if (d.hack) return UI.confirm(this, `${d.label || 'DOOR'} // LOCKED`, `Needs ${ITEMS[d.locked!]?.name || 'clearance'}.\nTry HACKING? (DC ${d.hack})`, () => {

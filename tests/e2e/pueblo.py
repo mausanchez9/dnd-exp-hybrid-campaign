@@ -52,8 +52,8 @@ async def main():
         p1=await a.evaluate("() => { const e=window.nox.world.enemies.md_patrol1; return e ? [e.q,e.r] : null }")
         check(p0 is not None and p0!=p1, f'el dron de patrulla se mueve solo, sin DM ({p0}→{p1})')
         # la mina está bloqueada
-        await a.evaluate("() => { const g=window.nox, ex=g.board.data.exits.find(e=>e.to==='erebus_mine'); g.teleportNear(ex.at[0], ex.at[1]); }"); await a.wait_for_timeout(800)
-        check(await a.evaluate("() => window.nox.board.data.id")=='erebus_town' and 'snowed in' in await a.evaluate("() => window.nox.logs.slice(-3).map(l=>l.text).join(' ')"), 'el camino a la mina todavía está bloqueado')
+        await a.evaluate("() => { const g=window.nox, ex=g.board.data.exits.find(e=>e.to==='erebus_hill'); g.teleportNear(ex.at[0], ex.at[1]); }"); await a.wait_for_timeout(800)
+        check(await a.evaluate("() => window.nox.board.data.id")=='erebus_town' and 'snowed in' in await a.evaluate("() => window.nox.logs.slice(-3).map(l=>l.text).join(' ')"), 'el camino a la colina todavía está bloqueado')
         # dormitorio: almacén con cerradura (encargo de la TEC) y terminal
         await goto(a,'er_dorm')
         cl=await a.evaluate("() => window.nox.erebus.climate()"); check(cl=='shelter', f'el dormitorio es techado ({cl})')

@@ -272,7 +272,7 @@ export function whisper(text: string) {
 let partySig = '';
 export function party(g: Game) {
   let el = document.getElementById('party'); if (!el) { el = document.createElement('div'); el.id = 'party'; document.getElementById('stage')!.appendChild(el); }
-  const names: Record<string, string> = { blockc: 'BLOCK C', corridor: 'CORRIDOR', infirmary: 'MED', mess: 'MESS', control: 'CONTROL', yard: 'YARD', guard: 'GUARD', hangar: 'HANGAR', mlr7: 'MLR-7', mlr7d: 'DECK', erebus_town: 'TOWN', er_dorm: 'DORM', er_cantina: 'CANTINA', er_foreman: 'FOREMAN', er_clinic: 'CLINIC' };
+  const names: Record<string, string> = { blockc: 'BLOCK C', corridor: 'CORRIDOR', infirmary: 'MED', mess: 'MESS', control: 'CONTROL', yard: 'YARD', guard: 'GUARD', hangar: 'HANGAR', mlr7: 'MLR-7', mlr7d: 'DECK', erebus_town: 'TOWN', er_dorm: 'DORM', er_cantina: 'CANTINA', er_foreman: 'FOREMAN', er_clinic: 'CLINIC', erebus_mine: 'MINE', er_mine_in: 'SHAFT', er_depot: 'DEPOT' };
   const ps = Object.values(g.players).filter((p) => !p.dm && p.uid !== g.net.uid);
   const html = ps.map((p) => { const k = Math.max(0, Math.min(1, p.hp / (p.maxhp || 1)));
     return `<div class="pm${p.dead ? ' dead' : ''}"><span>${esc(p.name)}</span><i><u style="width:${Math.round(k * 100)}%" class="${k < 0.34 ? 'low' : ''}"></u></i>${p.map !== g.board?.data.id ? `<small>${names[p.map] || p.map}</small>` : ''}</div>`; }).join('');

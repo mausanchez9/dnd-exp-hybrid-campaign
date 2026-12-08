@@ -43,6 +43,8 @@ export class Erebus {
     if (Math.floor(before) !== Math.floor(b.cold)) { if (Math.floor(b.cold) % 5 === 0) g.persist(); }
     // encargo: revisar la antena exterior y volver
     if (this.antennaSeen && cl === 'ship') { this.antennaSeen = false; g.home.complete('walk'); }
+    // el equipo de perforación destruido: orden DEPOT y blindaje para el casco
+    if (g.world.enemies?.md_boss1?.dead && !this.f.tasks?.tec_depot && this.f.tec && g.board.data.id === 'er_depot') this.tecTask('tec_depot');
     this.hud(cl !== 'ship' || b.cold < 100);
   }
   hud(show: boolean) {
@@ -105,14 +107,31 @@ export class Erebus {
     if (id === 'dorm_store') this.tecTask('tec_store');
     if (id.startsWith('body_md_')) this.tecTask('tec_pest');
   }
+  /** turno doble: las dos palancas de la galería, con menos de 8 s de diferencia */
+  async lever(k: string) {
+    const g = this.g; const other = k === 'a' ? 'b' : 'a'; const now = Date.now(); sfx('zap');
+    if (this.f.tasks?.tec_double) return g.localLog('> The deep gallery gate is already open.');
+    g.net.setWorld(`free/levers/${k}`, now); g.net.log(`> ${g.sheet.name} pulls LEVER ${k.toUpperCase()}.`);
+    const o = this.f.levers?.[other] || 0;
+    if (now - o < 8000) return this.doubleShift();
+    g.localLog(`> The lever clunks... then springs back. LEVER ${other.toUpperCase()} must be pulled at the same time.`);
+  }
+  doubleShift() {
+    const g = this.g; g.net.setWorld('unlocked/er_mine_in/deep', true); g.net.setWorld('doors/er_mine_in/deep', { open: true });
+    g.net.log('> Both levers lock in. Somewhere below, a gate grinds open: THE DEEP GALLERY.'); sfx('launch'); this.tecTask('tec_double');
+    if (!this.f.tec) g.localLog('> (Register at the TEC terminal to get paid for work orders.)');
+  }
   tecTask(id: string) { if (this.f.tec) this.g.home.complete(id); }
-  payScrip(id: string) { const n = SCRIP[id]; if (n) { this.g.home.give(mkItem('scrip', { qty: n })); this.g.localLog(`> +${n} TEC SCRIP.`); this.g.persist(); } }
+  payScrip(id: string) {
+    if (id === 'tec_depot' && this.g.world.outcome && !this.f.hullArmor) { this.g.net.setWorld('free/hullArmor', true); this.g.net.setWorld('outcome/max', this.g.world.outcome.max + 5); this.g.localLog('> Salvaged rig plating: the MLR-7 hull max +5 for session 1.'); }
+    const n = SCRIP[id]; if (n) { this.g.home.give(mkItem('scrip', { qty: n })); this.g.localLog(`> +${n} TEC SCRIP.`); this.g.persist(); } }
 
   // ---------------------------------------------------------------- terminales
   terminal(id: string) {
     const g = this.g;
     if (id === 'tec') return this.tecPanel();
     if (id === 'vend') return this.vendPanel();
+    if (id === 'lever_a' || id === 'lever_b') return this.lever(id.slice(6));
     if (id === 'antenna') { this.antennaSeen = true; sfx('beep'); return g.localLog('> The antenna is iced over but intact. Head back to the ship.'); }
     if (id.startsWith('lore_')) return this.lorePanel(id.slice(5));
   }
