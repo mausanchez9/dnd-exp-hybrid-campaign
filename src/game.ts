@@ -575,12 +575,12 @@ export class Game {
     const b = this.board!; const last = (b.actors.get(this.myId())?.remaining ?? 0) === 0;
     for (const ex of b.data.exits) if (last && Math.hypot(h.wx - ex.at[0], h.wy - ex.at[1]) < 0.65 && (!ex.door || b.doorOpen[ex.door])) {
       if (c && c.map === b.data.id) {
-        if (c.map !== 'blockc') { this.localLog('> You cannot leave during combat.'); return; }
-        // escapar del bloque C: sales del combate
+        if (c.map !== 'blockc' && !this.free()) { this.localLog('> You cannot leave during combat.'); return; }
+        // escapar del bloque C (o huir en el modo libre): sales del combate
         const me = this.myId();
         this.net.setWorld(`combats/${c.map}/order`, c.order.filter((x) => x !== me)); this.net.setWorld(`combats/${c.map}/pap/${me}`, null); this.net.setWorld(`combats/${c.map}/done/${me}`, null);
-        this.net.setWorld(`combats/${c.map}/escaped`, [...(c.escaped || []), this.sheet.name]);
-        this.net.log(`> ${this.sheet.name} breaks out of cell block C!`);
+        this.net.setWorld(`combats/${c.map}/escaped`, [...(c.escaped || []), this.sheet.name]); this.net.setWorld(`combats/${c.map}/fled/${this.net.uid}`, true);
+        this.net.log(c.map === 'blockc' ? `> ${this.sheet.name} breaks out of cell block C!` : `> ${this.sheet.name} runs for it: ${ex.label || ex.to.toUpperCase()}.`);
       }
       this.board!.actors.get(this.myId())!.stop();
       if (this.free() && b.data.id === 'mlr7' && ex.to === 'hangar') { this.enterMap('erebus_town', undefined, [8.2, -8.2]); return; }
@@ -633,6 +633,8 @@ export class Game {
     this.net.setWorld('archive/s0', { t: Date.now(), outcome: w.outcome ?? null, flags: w.flags ?? null, npcs: w.npcs ?? null });
     for (const k of ['doors', 'containers', 'enemies']) this.net.setWorld(k, {});
     for (const k of ['free', 'combats', 'combatEnd', 'spawned', 'unlocked', 'dmg', 'fx', 'challenge', 'ship', 'trades', 'marks', 'sealed', 'flags', 'npcs', 'talk', 'dmcmd', 'whisper']) this.net.setWorld(k, null);
+    // el almacén de la nave ya tiene los repuestos: las estaciones los usan aunque nadie lo haya abierto
+    { const list: ItemInst[] = []; for (const [iid, extra] of LOOT.shipstart || []) autoPlace(list, 8, 6, mkItem(iid, extra)); this.net.setWorld('containers/ship_storage', { items: list, opened: true }); }
     this.net.setWorld('mode', 'free'); this.net.log('> FREE MODE: the MLR-7 holds orbit over Erebus.');
     setTimeout(() => this.enterMap('mlr7d'), 300);
   }
@@ -711,7 +713,9 @@ export class Game {
 
   // ================================================================ combate
   /** combate del mapa donde estoy (cada mapa tiene el suyo: el 7 dic dejó de haber uno solo para toda la prisión) */
-  combat(): CombatState | null { const id = this.board?.data.id ?? this.save.map; const c = this.world.combats?.[id]; return c && c.active ? c : null; }
+  /** el combate de mi mapa. En el modo libre los mapas son grandes: si no estoy en la pelea, para mí no hay combate (sigo explorando) */
+  combat(): CombatState | null { const c = this.combatAny(); if (c && this.free() && !this.dm && !c.order.includes(this.myId())) return null; return c; }
+  combatAny(): CombatState | null { const id = this.board?.data.id ?? this.save.map; const c = this.world.combats?.[id]; return c && c.active ? c : null; }
   combatIn(map: string) { const c = this.world.combats?.[map]; return c && c.active ? c : null; }
   /** quién tiene el turno: 'TEAM' en la fase de equipo, o el id del enemigo */
   curId(c: CombatState) { return c.phase === 'team' ? 'TEAM' : c.order[c.turn] || ''; }
@@ -781,17 +785,23 @@ export class Game {
   }
   static TEAM_SECONDS = 75;
   /** empieza un combate. Por defecto actúan primero los reclusos (fase de equipo); enemiesFirst si los sorprenden */
-  startCombat(reason: string, enemiesFirst = false) {
+  startCombat(reason: string, enemiesFirst = false, seeds?: string[]) {
     const b = this.board!; if (this.combat()) return;
+    // modo libre: ya hay una pelea en otra parte del mapa y me alcanzó: me sumo a ella
+    const other = this.combatAny(); if (other) {
+      if (this.dm) return; const me = this.myId();
+      const loose = Object.values(this.world.enemies || {}).filter((e) => e.map === b.data.id && !e.dead && !other.order.includes('e:' + e.id)).map((e) => 'e:' + e.id);
+      this.addToFight(other, this.erebus.nearFoes([me, ...loose], [me])); this.net.log(`> ${this.sheet.name} joins the fight.`); return;
+    }
     const ids = [this.myId(), ...Object.values(this.players).filter((p) => p.map === b.data.id && !p.dead && !p.dm && p.uid !== this.net.uid).map((p) => 'p:' + p.uid),
       ...Object.values(this.world.enemies || {}).filter((e) => e.map === b.data.id && !e.dead).map((e) => 'e:' + e.id)].filter((id) => !(id === this.myId() && this.dm));
     // la iniciativa solo ordena a los enemigos entre sí; los reclusos actúan juntos
-    if (this.free()) ids.splice(0, ids.length, ...this.erebus.nearFoes(ids));
+    if (this.free()) ids.splice(0, ids.length, ...this.erebus.nearFoes(ids, seeds));
     const rolls = ids.map((id) => ({ id, v: rollDice('1d20').total + this.entity(id).ini })).sort((a, b) => b.v - a.v);
     const order = rolls.map((r) => r.id);
     this.net.log(`> COMBAT! ${reason}`); if (this.free()) this.journal(`combat: ${reason.replace(/^> /, '')}`);
     let c: CombatState = { active: true, map: b.data.id, round: 1, order, turn: 0, ap: 0, defBonus: {} };
-    c.ai = !Object.values(this.players).some((p) => p.dm && p.map === b.data.id);   // sin DM en el mapa, los enemigos se mueven solos
+    c.ai = this.free() || !Object.values(this.players).some((p) => p.dm && p.map === b.data.id);   // sin DM en el mapa, los enemigos se mueven solos
     c = enemiesFirst ? this.firstEnemyTurn({ ...c, phase: 'enemy', turn: -1 }) : this.teamPhase(c);
     this.net.setWorld(`combats/${c.map}`, c);
   }
@@ -871,8 +881,17 @@ export class Game {
     return withBrann;
   }
   /** vigila el combate: sangrado al empezar mi turno, IA de enemigos, fin del combate */
+  joinFight(c: CombatState) {
+    const me = this.myId(); if (c.order.includes(me) || this.dm) return;
+    this.addToFight(c, [me]); this.net.log(`> ${this.sheet.name} joins the fight.`);
+  }
+  addToFight(c: CombatState, ids: string[]) {
+    const add = ids.filter((id) => !c.order.includes(id)); if (!add.length) return;
+    this.net.setWorld(`combats/${c.map}/order`, [...c.order, ...add]);
+    if (c.phase === 'team') for (const id of add) if (id.startsWith('p:')) this.net.setWorld(`combats/${c.map}/pap/${id}`, this.entity(id).ap);
+  }
   combatWatch() {
-    const c = this.combat(); const b = this.board; if (!c || !b) { this.aiBusy = false; return; }
+    const c = this.combatAny(); const b = this.board; if (!c || !b) { this.aiBusy = false; return; }
     const cur = this.curId(c); const key2 = `${c.round}:${c.phase}:${c.turn}`;
     if (c.phase === 'team' && c.pap?.[this.myId()] !== undefined && this.lastTurnKey !== key2) {
       this.lastTurnKey = key2;
@@ -885,7 +904,9 @@ export class Game {
     if (c.map !== b.data.id) return;   // el control de enemigos solo corre en el tablero del combate
     // reclusos que llegan al mapa con el combate empezado entran al final del orden
     if (this.controllerOfEnemies()) {
-      const late = Object.values(this.players).filter((p) => p.map === c.map && !p.dm && !p.dead && !p.aboard && !c.order.includes('p:' + p.uid)).map((p) => 'p:' + p.uid);
+      // en el modo libre solo los que están cerca de la pelea (los mapas son grandes)
+      const near = (uid: string) => { if (!this.free()) return true; const h = this.hexOf('p:' + uid); return !!h && c.order.some((id) => { const o = id !== 'p:' + uid && this.hexOf(id); return !!o && hexDist(o, h) <= 10; }); };
+      const late = Object.values(this.players).filter((p) => p.map === c.map && !p.dm && !p.dead && !p.aboard && !c.order.includes('p:' + p.uid) && !c.fled?.[p.uid] && near(p.uid)).map((p) => 'p:' + p.uid);
       if (late.length) {
         this.net.setWorld(`combats/${c.map}/order`, [...c.order, ...late]);
         if (c.phase === 'team') for (const id of late) this.net.setWorld(`combats/${c.map}/pap/${id}`, this.entity(id).ap);
@@ -898,7 +919,7 @@ export class Game {
     const alive = c.order.filter((id) => id.startsWith('e:') && !this.isDead(id));
     const playersAlive = c.order.filter((id) => id.startsWith('p:') && !this.isDead(id));
     const controller = this.controllerOfEnemies();
-    if (controller && (!alive.length || !playersAlive.length)) return this.endCombat(!alive.length ? '> Combat over. The block falls silent.' : c.escaped?.length ? `> The inmates are out of cell block C (${c.escaped.join(', ')}).` : '> All inmates are down.');
+    if (controller && (!alive.length || !playersAlive.length)) return this.endCombat(!alive.length ? '> Combat over. The block falls silent.' : c.escaped?.length ? (c.map === 'blockc' ? `> The inmates are out of cell block C (${c.escaped.join(', ')}).` : `> The drones lose track of ${c.escaped.join(', ')}.`) : '> All inmates are down.');
     if (this.dm && cur.startsWith('e:') && this.selTurnKey !== key2) { this.selTurnKey = key2; if (!this.isDead(cur)) this.selectUnit(cur, true); }
     if (cur.startsWith('e:') && controller && !this.aiBusy) {
       if (this.isDead(cur)) return this.endTurn();
@@ -910,9 +931,10 @@ export class Game {
   controllerOfEnemies() {
     // el DM controla a los enemigos si está en el mapa del combate; si no, el jugador de ese mapa con el uid menor
     // (antes bastaba con que el DM estuviera conectado en otro mapa: su cliente movía a los enemigos sobre el tablero equivocado)
-    const map = this.combat()?.map; if (!map) return false;
+    const c = this.combatAny(); const map = c?.map; if (!map) return false;
     const dmHere = Object.values(this.players).find((p) => p.dm && p.map === map); if (dmHere) return dmHere.uid === this.net.uid;
-    const uids = Object.keys(this.players).filter((u) => this.players[u].map === map && !this.players[u].dm).sort(); return uids[0] === this.net.uid;
+    const uids = Object.keys(this.players).filter((u) => this.players[u].map === map && !this.players[u].dm).sort();
+    const inFight = uids.filter((u) => c!.order.includes('p:' + u)); return (inFight[0] ?? uids[0]) === this.net.uid;
   }
   async enemyAI(id: string) {
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -1058,7 +1080,7 @@ export class Game {
     if (hexDist(ah, th) > A.weapon.range || !b.los(ah.wx, ah.wy, th.wx, th.wy)) return this.localLog('> No clear shot anymore.');
     // munición
     if (attacker === this.myId() && A.weapon.mag) {
-      const w = activeWeapon(this.save.inv)!; if (!w.ammo) return this.localLog('> *click* Out of ammo. Reload (R, 2 AP).'); w.ammo--; this.persist();
+      const w = activeWeapon(this.save.inv)!; if (!w.ammo) return this.localLog(magOf(w) && findItem(this.save.inv, (it) => it.id === ITEMS[w.id].weapon!.ammo) ? '> *click* Out of ammo. Reload (R, 2 AP).' : '> *click* No ammo left. Unequip the gun to fight with FISTS, or run for an exit.'); w.ammo--; this.persist();
     }
     if (attacker.startsWith('e:') && A.weapon.mag) { const e = this.world.enemies[attacker.slice(2)]; if (e.ammo <= 0) { this.net.setWorld(`enemies/${e.id}/ammo`, A.weapon.mag); this.setApOf(attacker, apNow - 2); this.net.log(`> ${A.name} reloads.`); return; } this.net.setWorld(`enemies/${e.id}/ammo`, e.ammo - 1); }
     this.setApOf(attacker, apNow - cost);
@@ -1135,7 +1157,7 @@ export class Game {
   floatText(x: number, y: number, text: string, color: number) {
     const b = this.board; if (!b) return;
     const t = new Text({ text, style: { fontFamily: 'VT323', fontSize: 16, fill: color, stroke: { color: 0x000000, width: 3 } } }); t.anchor.set(0.5); t.position.set(x, y); b.top.addChild(t);
-    const t0 = performance.now(); const step = () => { const k = (performance.now() - t0) / 900; t.y = y - k * 22; t.alpha = 1 - k * k; if (k < 1) requestAnimationFrame(step); else t.destroy(); }; step();
+    const t0 = performance.now(); const step = () => { if (t.destroyed) return; const k = (performance.now() - t0) / 900; t.y = y - k * 22; t.alpha = 1 - k * k; if (k < 1) requestAnimationFrame(step); else t.destroy(); }; step();
   }
   /** sacudida de cámara (explosiones, impactos fuertes) */
   shake(px: number) {
@@ -1150,7 +1172,7 @@ export class Game {
     const sx = from.x, sy = from.y - 34, ex = to.x + (fx.hit ? 0 : (Math.random() - 0.5) * 30), ey = to.y - 30 + (fx.hit ? 0 : (Math.random() - 0.5) * 16);
     const sparks = Array.from({ length: fx.kind === 'boom' ? 18 : 8 }, () => ({ a: Math.random() * Math.PI * 2, v: 0.8 + Math.random() * 2.2 }));
     const blood = fx.hit && String(fx.target || '').startsWith('p:') || (fx.hit && String(fx.target || '').startsWith('e:') && !ENEMIES[this.world.enemies[String(fx.target).slice(2)]?.kind]?.flying);
-    const draw = () => { g.clear(); t++; const k = t / 14;
+    const draw = () => { if (g.destroyed) return; g.clear(); t++; const k = t / 14;   // cambió el mapa: el tablero (y este dibujo) ya no existen
       if (fx.kind !== 'boom' && fx.kind !== 'melee' && t < 4) g.star(sx, sy, 5, 7 - t, 2).fill({ color: fx.kind === 'laser' ? 0x8fe8ff : 0xffe7a0, alpha: 1 - t / 4 });
       if (fx.kind === 'shot' && t < 7) for (let i = 0; i < (fx.crit ? 3 : 1); i++) { const o = i * 3; g.moveTo(sx + o, sy).lineTo(ex + o, ey).stroke({ color: 0xffdb73, alpha: 1 - t / 7, width: 1 }); }
       if (fx.kind === 'laser' && t < 9) { g.moveTo(sx, sy).lineTo(ex, ey).stroke({ color: 0x43e0ff, alpha: 0.35 * (1 - t / 9), width: 5 }); g.moveTo(sx, sy).lineTo(ex, ey).stroke({ color: 0xe6fbff, alpha: 1 - t / 9, width: 1.5 }); }

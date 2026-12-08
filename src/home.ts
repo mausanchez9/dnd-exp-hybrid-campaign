@@ -69,12 +69,28 @@ export class Home {
   done(t: string) { return !!this.f.tasks?.[t]; }
 
   // ---------------------------------------------------------------- materiales en el inventario personal
-  count(id: string) { const inv = this.g.save.inv; return [...inv.pockets, ...inv.pack].filter((i) => i.id === id).reduce((s, i) => s + (i.qty ?? 1), 0); }
+  /** en la nave, las estaciones también usan los materiales del almacén (no hace falta cargarlos en los bolsillos) */
+  private stored(id: string): ItemInst[] {
+    if (!(MATS as readonly string[]).includes(id) || !this.g.board?.data.id.startsWith('mlr7')) return [];
+    return ((this.g.world.containers?.ship_storage?.items || []) as ItemInst[]).filter((i) => i.id === id);
+  }
+  count(id: string) { const inv = this.g.save.inv; return [...inv.pockets, ...inv.pack, ...this.stored(id)].filter((i) => i.id === id).reduce((s, i) => s + (i.qty ?? 1), 0); }
   take(id: string, n: number) {
     const inv = this.g.save.inv;
     for (const it of [...inv.pockets, ...inv.pack].filter((i) => i.id === id)) {
       if (n <= 0) break; const q = it.qty ?? 1; const t = Math.min(q, n); n -= t;
       if (q - t <= 0) removeItem(inv, it.uid); else it.qty = q - t;
+    }
+    if (n > 0 && this.stored(id).length) {
+      const want = n;
+      this.g.net.transact('containers/ship_storage', (cur) => {
+        if (!cur) return undefined; let left = want; const items: ItemInst[] = [];
+        for (const it of (cur.items || []) as ItemInst[]) {
+          if (left > 0 && it.id === id) { const q = it.qty ?? 1; const t = Math.min(q, left); left -= t; if (q - t > 0) items.push({ ...it, qty: q - t }); }
+          else items.push(it);
+        }
+        return { ...cur, items, opened: true };
+      });
     }
   }
   /** mete un objeto en el inventario; si no cabe, va al almacén de la nave */

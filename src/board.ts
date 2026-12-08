@@ -98,7 +98,7 @@ export class Actor {
   private fx?: Graphics;
   private droneDeath(now: number) {
     const t = now - this.animT; if (!this.fx) { this.fx = new Graphics(); this.view.addChild(this.fx); }
-    const g = this.fx; g.clear();
+    const g = this.fx; if (g.destroyed) return; g.clear();
     const fall = 14; // px hasta el piso
     if (t < 350) { // chispazo y temblor
       this.spr.x = Math.round(Math.sin(t / 15) * 2); this.spr.tint = Math.floor(t / 60) % 2 ? 0xffffff : 0xff9a6a;

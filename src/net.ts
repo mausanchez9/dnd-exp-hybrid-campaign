@@ -18,7 +18,7 @@ export interface EnemyState extends Body { surrendered?: boolean; id: string; ki
 export interface CombatState { active: boolean; map: string; round: number; order: string[]; turn: number; ap: number; defBonus: Record<string, number>; brann?: boolean; ai?: boolean;
   phase?: 'team' | 'enemy'; pap?: Record<string, number>; done?: Record<string, boolean>; deadline?: number;
   /** reclusos que salieron del mapa durante el combate (escapada); talked: enemigo → ronda del último intento de convencerlo */
-  escaped?: string[]; talked?: Record<string, number> }
+  escaped?: string[]; fled?: Record<string, boolean>; talked?: Record<string, number> }
 /** registro para el DM: qué hizo cada jugador (solo lo lee el DM) */
 export interface JournalEntry { t: number; uid: string; name: string; map: string; text: string }
 export interface DmgEvent { dmg: number; zone: Zone; bleed: number; stun: boolean; from: string; t: number }

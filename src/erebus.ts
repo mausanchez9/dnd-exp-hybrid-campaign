@@ -26,7 +26,7 @@ const PLANETS = [
 const SCRIP: Record<string, number> = { tec_store: 20, tec_audit: 30, tec_pest: 40, tec_depot: 100 };
 
 export class Erebus {
-  private coldT = 0; private catSearched = false; private warned = 0; antennaSeen = false;
+  private coldT = 0; private lastRound = 0; private catSearched = false; private warned = 0; antennaSeen = false;
   constructor(private g: Game) { setInterval(() => this.tick(), 1000); setInterval(() => this.patrol(), 2500); }
   get f() { return this.g.world.free || {}; }
   climate(): Cold { const b = this.g.board; if (!b) return 'ship'; if (b.data.id.startsWith('mlr7')) return 'ship'; return ((b.data as any).cold as Cold) || 'ship'; }
@@ -34,19 +34,22 @@ export class Erebus {
   // ---------------------------------------------------------------- frío y oxígeno
   /** segundos de aire/calor que da el traje: sin traje dura poco, el forro y el tanque lo alargan */
   drain() {
-    const ar = this.g.save.inv.slots.armor; const suit = ar?.id === 'suit'; let secs = suit ? 300 : 90;
+    const ar = this.g.save.inv.slots.armor; const suit = ar?.id === 'suit'; let secs = suit ? 300 : 150;
     if (ar?.mods?.includes('liner')) secs *= 1.5; if (ar?.mods?.includes('o2tank')) secs *= 1.5;
     return 100 / secs;
   }
   tick() {
     const g = this.g; if (!g.board || g.loading || !g.free() || g.dm) return this.hud(false);
     const b = g.save.body; if (b.cold === undefined) b.cold = 100; const cl = this.climate(); const before = b.cold;
-    if (cl === 'out' && !b.dead) b.cold = Math.max(0, b.cold - this.drain());
-    else if (cl === 'heated') b.cold = Math.min(100, b.cold + 2);
+    // en combate el tiempo es por turnos: cada ronda cuenta como 6 s afuera (no los minutos reales de la pelea)
+    const c = g.combat(); const rd = c ? c.round || 1 : 0; const step = c ? (rd !== this.lastRound ? 6 : 0) : 1; this.lastRound = rd;
+    if (cl === 'out' && !b.dead && step) b.cold = Math.max(0, b.cold - this.drain() * step);
+    else if (cl === 'shelter') b.cold = Math.min(100, b.cold + 1);   // bajo techo, fuera del viento: se recupera despacio
+    else if (cl === 'heated') b.cold = Math.min(100, b.cold + 3);
     else if (cl === 'ship') b.cold = Math.min(100, b.cold + 5);
     if (cl === 'out' && b.cold <= 25 && this.warned < 1) { this.warned = 1; g.localLog('> AIR / WARMTH LOW. Get indoors or back to the ship.'); sfx('alarm'); }
     if (b.cold > 30) this.warned = 0;
-    if (cl === 'out' && b.cold <= 0 && !b.dead && ++this.coldT % 6 === 0) {
+    if (cl === 'out' && b.cold <= 0 && !b.dead && step && (this.coldT += step) % 6 < step) {
       b.hp -= 1; g.net.log(`> ${g.sheet.name} is freezing (-1).`); if (b.hp <= 0) { g.die(); g.journal('froze to death outside'); } g.updateHud();
     }
     if (Math.floor(before) !== Math.floor(b.cold)) { if (Math.floor(b.cold) % 5 === 0) g.persist(); }
@@ -73,10 +76,11 @@ export class Erebus {
     const u = here.filter((p) => !p.dm).map((p) => p.uid).sort(); return u[0] === g.net.uid;
   }
   patrol() {
-    const g = this.g; const b = g.board; if (!b || g.loading || !g.free() || g.combat() || !this.controller()) return;
+    const g = this.g; const b = g.board; if (!b || g.loading || !g.free() || !this.controller()) return;
+    const fight = g.combatAny();
     const routes = (b.data as any).patrols as Record<string, number[][]> | undefined; if (!routes) return;
     for (const [id, pts] of Object.entries(routes)) {
-      const e = g.world.enemies?.[id]; if (!e || e.dead || e.map !== b.data.id) continue;
+      const e = g.world.enemies?.[id]; if (!e || e.dead || e.map !== b.data.id || fight?.order.includes('e:' + id)) continue;
       const leg = ((e as any).leg || 0) % pts.length; const goal = b.map.nearestWorld(pts[leg][0], pts[leg][1]); const from = b.map.get(e.q, e.r); if (!from) continue;
       if (hexDist(from, goal) <= 1) { g.net.setWorld(`enemies/${id}/leg`, leg + 1); continue; }
       const p = g.pathFor(from, goal, 'e:' + id); if (p.length < 2) { g.net.setWorld(`enemies/${id}/leg`, leg + 1); continue; }
@@ -84,19 +88,31 @@ export class Erebus {
       g.net.setWorld(`enemies/${id}`, { ...e, q: step.q, r: step.r });
       // el dron ve a alguien: empieza el combate
       const seen = Object.values(g.players).find((pl) => pl.map === b.data.id && !pl.dm && !pl.dead && (() => { const h = b.map.get(pl.q, pl.r); return !!h && hexDist(h, step) <= 7 && b.los(step.wx, step.wy, h.wx, h.wy); })());
-      if (seen && !(g.hiddenUntil > Date.now())) { g.startCombat(`> ${ENEMIES[e.kind].name} detects ${seen.name}!`, true); return; }
+      if (seen && !(g.hiddenUntil > Date.now())) {
+        const msg = `> ${ENEMIES[e.kind].name} detects ${seen.name}!`;
+        if (fight) { g.addToFight(fight, ['e:' + id, ...(fight.order.includes('p:' + seen.uid) ? [] : ['p:' + seen.uid])]); g.net.log(msg); }
+        else g.startCombat(msg, true, ['e:' + id, 'p:' + seen.uid]);
+        return;
+      }
     }
   }
   /** en el modo libre solo pelean los drones cercanos; un disparo sin silenciador atrae a los demás */
-  nearFoes(ids: string[]) {
-    const g = this.g; const b = g.board!; const pl = Object.values(g.players).filter((p) => p.map === b.data.id && !p.dm).map((p) => b.map.get(p.q, p.r)).filter(Boolean);
-    return ids.filter((id) => { if (!id.startsWith('e:') || id.startsWith('e:holo')) return true; const h = g.hexOf(id); return !!h && pl.some((p) => hexDist(p!, h) <= 10); });
+  /** modo libre: entran a la pelea solo los que están cerca, en cadena desde quien la empezó (10 casillas) */
+  nearFoes(ids: string[], seeds?: string[]) {
+    const g = this.g; const pos = new Map(ids.map((id) => [id, g.hexOf(id)] as const));
+    const inn = new Set((seeds?.length ? seeds : [ids[0]]).filter((id) => ids.includes(id)));
+    for (const id of ids) if (id.startsWith('e:holo')) inn.add(id);   // el simulador: todos los hologramas
+    let grew = true;
+    while (grew) { grew = false;
+      for (const id of ids) { if (inn.has(id)) continue; const h = pos.get(id); if (!h) continue;
+        if ([...inn].some((o) => { const k = pos.get(o); return !!k && hexDist(k, h) <= 10; })) { inn.add(id); grew = true; } } }
+    return ids.filter((id) => inn.has(id));
   }
   noise(attacker: string) {
     const g = this.g; if (!g.free() || attacker !== g.myId()) return; const w = activeWeapon(g.save.inv); const d = w ? ITEMS[w.id].weapon : null;
     if (!d || d.skill !== 'FIREARMS' || w!.mods?.includes('silencer')) return;
     const c = g.combat(); const b = g.board!; const me = g.hexOf(g.myId()); if (!c || !me) return;
-    const join = Object.values(g.world.enemies || {}).filter((e) => e.map === b.data.id && !e.dead && !c.order.includes('e:' + e.id) && (() => { const h = b.map.get(e.q, e.r); return !!h && hexDist(h, me) <= 16; })());
+    const join = Object.values(g.world.enemies || {}).filter((e) => e.map === b.data.id && !e.dead && !c.order.includes('e:' + e.id) && (() => { const h = b.map.get(e.q, e.r); return !!h && hexDist(h, me) <= 10; })());
     if (!join.length) return;
     g.net.setWorld(`combats/${c.map}/order`, [...c.order, ...join.map((e) => 'e:' + e.id)]);
     g.net.log(`> The gunshot echoes. ${join.map((e) => ENEMIES[e.kind].name).join(', ')} ${join.length > 1 ? 'come' : 'comes'} to investigate.`);

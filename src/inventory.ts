@@ -18,6 +18,15 @@ export function autoPlace(list: ItemInst[], gw: number, gh: number, it: ItemInst
     for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) if (fits(list, gw, gh, it, x, y)) { it.x = x; it.y = y; list.push(it); return true; } }
   return false;
 }
+/** suma lo apilable a las pilas que ya hay (mochila y bolsillos); true si no sobró nada */
+export function stackInto(inv: Inv, it: ItemInst): boolean {
+  const lim = ITEMS[it.id].stack; if (!lim) return false; const max = Number(lim);
+  for (const o of [...inv.pack, ...inv.pockets]) {
+    if (o.id !== it.id || o === it) continue; const room = max - (o.qty || 1); if (room <= 0) continue;
+    const n = Math.min(room, it.qty || 1); o.qty = (o.qty || 1) + n; it.qty = (it.qty || 1) - n; if (it.qty <= 0) return true;
+  }
+  return false;
+}
 export const packSize = (inv: Inv): [number, number] => { const b = inv.slots.back && ITEMS[inv.slots.back.id].bag; return b ? [b.w, b.h] : [0, 0]; };
 export const CONT_W = 8, CONT_H = 6;
 
@@ -220,7 +229,8 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     if (!cont) return; if (!ctx.canSpend(ctx.inCombat() ? 2 : 0)) { ctx.log('> Taking items costs 2 AP, on your turn.'); return; }
     const snap = snapshot(); const inv = ctx.inv(); const [pw, ph] = packSize(inv);
     const keep = { x: it.x, y: it.y, rot: it.rot };
-    if (!((pw && autoPlace(inv.pack, pw, ph, it)) || autoPlace(inv.pockets, 4, 2, it))) { Object.assign(it, keep); ctx.log('> No room.'); return; }
+    if (ITEMS[it.id].bag && !inv.slots.back) { inv.slots.back = Object.assign(it, { x: -1, y: -1, rot: false }); if (ctx.inCombat()) ctx.spendAP(2); cont.items.splice(cont.items.indexOf(it), 1); commit(snap); render(); ctx.log(`> You put on the ${ITEMS[it.id].name}.`); return; }
+    if (!(stackInto(inv, it) || (pw && autoPlace(inv.pack, pw, ph, it)) || autoPlace(inv.pockets, 4, 2, it))) { Object.assign(it, keep); ctx.log('> No room.'); commit(snap); render(); return; }
     if (ctx.inCombat()) ctx.spendAP(2);
     cont.items.splice(cont.items.indexOf(it), 1); commit(snap); render();
   }
@@ -266,10 +276,12 @@ export function createInvUI(root: HTMLElement, L: any, ctx: Ctx): InvUI {
     if (!cont) return; if (!ctx.canSpend(ctx.inCombat() ? 2 : 0)) { ctx.log('> Taking items costs 2 AP, on your turn.'); return; }
     if (ctx.inCombat()) ctx.spendAP(2);
     const snap = snapshot();
-    const inv = ctx.inv(); const [pw, ph] = packSize(inv); let n = 0;
-    for (const it of [...cont.items]) {
-      const keep = { x: it.x, y: it.y, rot: it.rot };
-      const tryPut = () => (pw && autoPlace(inv.pack, pw, ph, it)) || autoPlace(inv.pockets, 4, 2, it);
+    const inv = ctx.inv(); let n = 0;
+    // primero las mochilas: si no llevas, te pones la primera (no cabe en los bolsillos)
+    const items = [...cont.items].sort((a, b) => (ITEMS[b.id].bag ? 1 : 0) - (ITEMS[a.id].bag ? 1 : 0));
+    for (const it of items) {
+      const keep = { x: it.x, y: it.y, rot: it.rot }; const [pw, ph] = packSize(inv);
+      const tryPut = () => (ITEMS[it.id].bag && !inv.slots.back ? (inv.slots.back = Object.assign(it, { x: -1, y: -1, rot: false }), true) : false) || stackInto(inv, it) || (pw && autoPlace(inv.pack, pw, ph, it)) || autoPlace(inv.pockets, 4, 2, it);
       if (tryPut()) { cont.items.splice(cont.items.indexOf(it), 1); n++; } else Object.assign(it, keep);   // sin lugar: se queda igual en la caja
     }
     if (cont.items.length) ctx.log(`> Took ${n}. No room for the rest.`); else ctx.log(`> Took everything from ${cont.label}.`);

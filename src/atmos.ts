@@ -45,7 +45,7 @@ export class Atmos {
     for (const s of c.sparks || []) if (Math.random() < dt * 0.6) for (let i = 0; i < 6; i++) this.parts.push({ x: s[0], y: s[1], z: s[2], vx: (Math.random() - 0.5) * 1.6, vy: -Math.random() * 1.2, vz: Math.random() * 1.2, life: 0, max: 0.5 + Math.random() * 0.4, kind: 'spark' });
     if (c.dust && Math.random() < dt * 6) this.parts.push({ x: x0, y: y0 + Math.random() * (y1 - y0), z: Math.random() * 0.8, vx: 2 + Math.random() * 2, vy: 0.3, vz: 0, life: 0, max: (x1 - x0) / 3, kind: 'dust' });
     if (c.heat && Math.random() < dt * 8) this.parts.push({ x: x0 + Math.random() * (x1 - x0), y: y0 + Math.random() * (y1 - y0), z: 0, vx: 0, vy: 0, vz: 0.6, life: 0, max: 1.6, kind: 'heat' });
-    const g = this.g; g.clear();
+    const g = this.g; if (g.destroyed || this.wash.destroyed) return; g.clear();
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const p = this.parts[i]; p.life += dt;
       if (p.kind === 'spark') p.vz -= 4 * dt;
