@@ -105,7 +105,8 @@ export class Erebus {
     let grew = true;
     while (grew) { grew = false;
       for (const id of ids) { if (inn.has(id)) continue; const h = pos.get(id); if (!h) continue;
-        if ([...inn].some((o) => { const k = pos.get(o); return !!k && hexDist(k, h) <= 10; })) { inn.add(id); grew = true; } } }
+        // la cadena crece solo desde los reclusos: un dron cerca de otro dron no arrastra a nadie del otro lado del pueblo
+        if ([...inn].some((o) => { const k = pos.get(o); return o.startsWith('p:') && !!k && hexDist(k, h) <= 10; })) { inn.add(id); grew = true; } } }
     return ids.filter((id) => inn.has(id));
   }
   noise(attacker: string) {
